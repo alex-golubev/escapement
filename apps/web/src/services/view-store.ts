@@ -123,10 +123,11 @@ export const viewStoreFor = (store: Option.Option<KeyValueStore.KeyValueStore>, 
   )
 
 /** This browser's store of views, opened for what is asked of it and closed with the scope: none if it doesn't open. */
-export class ViewStores extends Context.Service<
-  ViewStores,
-  { readonly open: Effect.Effect<Option.Option<KeyValueStore.KeyValueStore>, never, Scope.Scope> }
->()('ViewStores') {}
+export interface ViewStores {
+  readonly open: Effect.Effect<Option.Option<KeyValueStore.KeyValueStore>, never, Scope.Scope>
+}
+
+export const ViewStores = Context.Service<ViewStores>('ViewStores')
 
 /** The store of views, open as long as the page: none if it refuses or doesn't answer in time. */
 export class KeptViews extends Context.Service<KeptViews, Option.Option<KeyValueStore.KeyValueStore>>()('KeptViews') {}
