@@ -21,11 +21,68 @@ See [Development](README.md#development) in the README.
 
 ## Code
 
-- TypeScript is strict and functional; Effect runs the orchestration. Choose with Effect — `Option`, `Boolean.match`,
-  `Match` — not `if`, `?:` or `switch`: a Biome plugin (`biome-plugins/control-flow.grit`) flags them outside the
-  files `biome.jsonc` leaves out.
+Most of what follows is checked in `pnpm test`: by Biome (`biome.jsonc` and its plugins in `biome-plugins/`), by
+Effect's language service (`tsconfig.base.json`) and by clippy (`Cargo.toml`). A place a rule doesn't fit is left out
+of it there, with the reason.
+
+### TypeScript
+
+- Declarative: code says what a value is, not the steps that make it. Effect lets a whole program be written so, its
+  orchestration included; the rules below are how we keep to it. TypeScript is strict.
+- Data doesn't change: fields are `readonly`, names `const`. An edit makes a new value.
+- Functions, not classes, and a function is an arrow. A class only where Effect or the platform wants one: an error
+  (`Data.TaggedError`, `Schema.TaggedError`), or a service the class gives a name of its own (below). The classes flatc
+  generates stay inside `packages/engine`, behind its functions.
+- A service is its interface and its key:
+
+  ```ts
+  export interface ProjectStore { … }
+  export const ProjectStore = Context.Service<ProjectStore>('ProjectStore')
+  ```
+
+  A service whose shape is someone else's type or plain data is a class: `Page` is an `EventTarget`, `OpenedProject`
+  an ID and a name. Required by its shape alone, it would be met by any service of the same fields.
+
+- No flow steered by hand. Choose with Effect — `Option`, `Boolean.match`, `Match`, or a lookup in a record — not `if`,
+  `?:` or `switch`. Repeat with `Array`'s functions or `Effect.repeat`, not a loop. Handle a failure with Effect —
+  `Effect.try`, `catchTag` — not `try`.
+- `biome-plugins/declarative.grit` flags each of these, `let`, `function` and a class of our own, in the `.ts` and `.js`
+  files, the page's `main.tsx` and the tests' `.tsx`, outside the files `biome.jsonc` leaves out; the interface's other
+  `.tsx` files aren't covered yet. Biome's own rules in `biome.jsonc` keep the rest: `const` for a name never set again,
+  no `var`, no assigning a parameter.
+- What comes from outside the program comes through Effect: time from `Clock`, chance from `Random`, waits from
+  `Effect.sleep`, logs from `Effect.log`, the network from `HttpClient`, settings from `Config`. No `async` functions,
+  no `new Promise`.
+
+### Layers
+
+- Imports go one way: `app → ui → services`, `browser → services`. `services/` is the page's logic: it knows neither
+  Preact nor the browser, and has them through its ports, which `browser/` makes.
+- In `ui/` they go down: `screens → views → parts → kit`. A view takes nothing from another view, nor a screen from
+  another screen; `kit/` knows nothing of the project.
+
+### The interface
+
+- Preact, with Effect Atom for what the page shows.
+- Sizes are in `rem`, which grows with the window; `px` only for a line 1px wide.
+- Files are named in kebab-case; a component calls its hooks at its top.
+- Every word on screen is in English.
+
+### Rust
+
+- Clippy's pedantic lints and the workspace's own hold the idioms; `if` is plain Rust here.
+- Outside tests, no `unwrap`: an `expect` says why it can't fail. A lint set aside is an
+  `#[expect(…, reason = "…")]`, so it speaks up once it is no longer needed.
+- A crate hands out its `pub` items from its root, and only those.
+- The audio thread allocates and frees nothing, and adds no panic: the build thread makes what it needs, and a test
+  counts the heap calls of a block. A cast there is an `as`, its range checked by a `debug_assert`; elsewhere,
+  `try_from(…).expect(…)`.
+
+### Comments and fixes
+
 - A comment says what the code can't: one line where it earns its place.
-- The interface is in English.
+- A rule in a tool that catches a whole class of mistakes beats a fix in one place.
+- A mature library beats infrastructure of our own.
 
 ## Commits and pull requests
 

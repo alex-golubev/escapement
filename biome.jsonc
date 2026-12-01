@@ -62,6 +62,7 @@
       "css": { "parser": { "tailwindDirectives": true } }
     },
     {
+      // Written whole by `pnpm gen`: not every import and name it writes is used.
       "includes": ["packages/engine/src/schema/**", "packages/engine-description/src/catalog/**"],
       "linter": {
         "rules": {
