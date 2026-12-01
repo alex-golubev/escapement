@@ -65,7 +65,8 @@
             }
           },
           {
-            "include": ["**/*.test.ts"],
+            // Tests also take Effect's test helpers and its generators of values.
+            "include": ["**/*.test.ts", "**/*.test.tsx"],
             "options": {
               "allowedUnstableApis": [
                 "effect/reactivity",
