@@ -30,7 +30,7 @@
     "prepare": "effect-tsgo patch --typescript"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.7",
+    "@biomejs/biome": "2.6.9",
     "@effect/tsgo": "0.68.1",
     "typescript": "7.0.2"
   }
