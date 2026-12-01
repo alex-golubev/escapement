@@ -1,1 +1,2 @@
+# In a test, a failed unwrap is the test failing, as it should.
 allow-unwrap-in-tests = true
