@@ -33,7 +33,23 @@
           "processEnv": "error",
           "processEnvInEffect": "error",
           "schemaSync": "error",
-          "schemaSyncInEffect": "error"
+          "schemaSyncInEffect": "error",
+          "anyUnknownInErrorContext": "error",
+          "unsafeEffectTypeAssertion": "error",
+          "extendsNativeError": "error",
+          "instanceOfSchema": "error",
+          "promiseAllInEffect": "error",
+          "promiseRaceInEffect": "error",
+          "strictBooleanExpressions": "error",
+          "nestedEffectGenYield": "error",
+          "effectDoNotation": "error",
+          "forLoopPushToForEach": "error",
+          "newSchemaClass": "error",
+          "preferSchemaTypeProperty": "error",
+          "typeUnionToSchemaUnion": "error",
+          "unnecessaryArrowBlock": "error",
+          "provideMergeAllToArray": "error",
+          "mapMapErrorToMapBoth": "error"
         },
         // Unstable on purpose: what Effect has for the task, we take.
         "allowedUnstableApis": [
@@ -52,6 +68,15 @@
             "options": {
               "diagnosticSeverity": {
                 "asyncFunction": "off"
+              }
+            }
+          },
+          {
+            // flatc's code, not ours: it tests numbers in its conditions.
+            "include": ["packages/engine/src/schema/**/*.ts"],
+            "options": {
+              "diagnosticSeverity": {
+                "strictBooleanExpressions": "off"
               }
             }
           },

@@ -160,14 +160,13 @@ export const readInstance = (
   map: Stored<PluginFields>,
   report: Report = ignore,
   path: Path = []
-): Option.Option<PluginInstance> => {
-  return Option.map(readPluginName(map), (name) => instanceOf(name, map, report, path)).pipe(
+): Option.Option<PluginInstance> =>
+  Option.map(readPluginName(map), (name) => instanceOf(name, map, report, path)).pipe(
     Option.orElse(() => {
       report({ path: [...path, 'plugin'], found: get(map, 'plugin'), read: 'skipped' })
       return Option.none()
     })
   )
-}
 
 /** The named plugin's instance, from its own description: its parameters and samples, and no other. */
 const instanceOf = (name: PluginName, map: Stored<PluginFields>, report: Report, path: Path): PluginInstance => {

@@ -97,8 +97,10 @@ const download = (url: string) =>
   HttpClient.get(url).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
     Effect.flatMap((response) => response.arrayBuffer),
-    Effect.map((buffer) => new Uint8Array(buffer)),
-    Effect.mapError((error) => new ScriptError({ message: `Downloading ${url}: ${error.message}` }))
+    Effect.mapBoth({
+      onSuccess: (buffer) => new Uint8Array(buffer),
+      onFailure: (error) => new ScriptError({ message: `Downloading ${url}: ${error.message}` })
+    })
   )
 
 /** Checks the archive against the pinned hash. */
