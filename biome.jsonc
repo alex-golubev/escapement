@@ -27,10 +27,25 @@
         "noUnusedVariables": "error",
         "useHookAtTopLevel": "error"
       },
+      // With biome-plugins/declarative.grit: names that don't change, functions that are arrows, no statement doing two
+      // things at once.
+      "complexity": {
+        "noArguments": "error",
+        "noCommaOperator": "error",
+        "useArrowFunction": "error",
+        "useFlatMap": "error"
+      },
       "suspicious": {
-        "noImportCycles": "error"
+        "noAssignInExpressions": "error",
+        "noImportCycles": "error",
+        "noVar": "error"
       },
       "style": {
+        "noEnum": "error",
+        "noNamespace": "error",
+        "noParameterAssign": "error",
+        "noParameterProperties": "error",
+        "useConst": "error",
         "useFilenamingConvention": {
           "level": "error",
           "options": {
@@ -53,6 +68,10 @@
           "correctness": {
             "noUnusedImports": "off",
             "noUnusedVariables": "off"
+          },
+          // flatc writes a schema's enums as TypeScript enums.
+          "style": {
+            "noEnum": "off"
           }
         }
       }
@@ -343,7 +362,7 @@
       "includes": ["**/apps/web/src/**/*.css"]
     },
     {
-      "path": "./biome-plugins/control-flow.grit",
+      "path": "./biome-plugins/declarative.grit",
       "includes": [
         "**/*.ts",
         "**/*.mts",
@@ -353,6 +372,8 @@
         "**/*.cjs",
         "**/apps/web/src/app/main.tsx",
         "**/test/**/*.tsx",
+        // A declaration file tells what the platform has: its `declare let` and `declare class` aren't ours to change.
+        "!**/*.d.ts",
         "!**/packages/engine/src/schema/**",
         "!**/packages/engine/src/worklet/**",
         "!**/packages/engine/src/build-thread/**",

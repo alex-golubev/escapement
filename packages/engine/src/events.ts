@@ -56,10 +56,10 @@ const decoders: { readonly [K in SchemaEvent]: Decoder } = {
 export const decodeEvent = (message: Uint8Array): EngineEvent => {
   const { kind, record } = decodeMessage(message)
   const name = EventKind[kind] as SchemaEvent | undefined
-  // biome-ignore lint/plugin/control-flow: the protocol's decoder, plain JS
+  // biome-ignore lint/plugin/declarative: the protocol's decoder, plain JS
   if (name === undefined) throw new Error(`Unknown event kind ${kind} from the engine`)
   const { size, decode } = decoders[name]
-  // biome-ignore lint/plugin/control-flow: the protocol's decoder, plain JS
+  // biome-ignore lint/plugin/declarative: the protocol's decoder, plain JS
   if (record.length !== size) throw new Error(`A ${name} record of ${record.length} bytes, expected ${size}`)
   return decode(new ByteBuffer(record))
 }
