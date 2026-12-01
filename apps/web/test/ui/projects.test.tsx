@@ -160,14 +160,12 @@ const screen = Effect.fnUntraced(function* (indexedDb: Layer.Layer<IndexedDb.Ind
   const followed: Array<boolean> = []
   const views = yield* Effect.provide(Effect.service(KeyValueStore.KeyValueStore), KeyValueStore.layerMemory)
   const projects = yield* projectsOf((id) => Effect.sync(() => void opened.push(id))).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        projectListsLayer(indexedDb),
-        projectStoreLayer,
-        Layer.succeed(ViewStores, { open: Effect.succeedSome(views) }),
-        Layer.succeed(Page, page)
-      )
-    )
+    Effect.provide([
+      projectListsLayer(indexedDb),
+      projectStoreLayer,
+      Layer.succeed(ViewStores, { open: Effect.succeedSome(views) }),
+      Layer.succeed(Page, page)
+    ])
   )
   const target = yield* Effect.acquireRelease(
     Effect.sync(() => {

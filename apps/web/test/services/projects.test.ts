@@ -47,18 +47,16 @@ const answeredBy = (reads: Queue.Queue<Answer>, written: Effect.Effect<void>) =>
 /** The screen's service on `list`, with a page of the test's own. */
 const projectsOn = (list: ProjectList, page: EventTarget) =>
   projectsOf(() => Effect.void).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        Layer.succeed(ProjectLists, { open: Effect.succeedSome(list) }),
-        Layer.succeed(ProjectStore, {
-          open: () => Effect.die('not opened here'),
-          make: () => Effect.void,
-          erase: () => Effect.void
-        }),
-        Layer.succeed(ViewStores, { open: Effect.succeedNone }),
-        Layer.succeed(Page, page)
-      )
-    )
+    Effect.provide([
+      Layer.succeed(ProjectLists, { open: Effect.succeedSome(list) }),
+      Layer.succeed(ProjectStore, {
+        open: () => Effect.die('not opened here'),
+        make: () => Effect.void,
+        erase: () => Effect.void
+      }),
+      Layer.succeed(ViewStores, { open: Effect.succeedNone }),
+      Layer.succeed(Page, page)
+    ])
   )
 
 /** The screen on a list that first reads `first`; then each read waits for the test, each write for `written`. */
