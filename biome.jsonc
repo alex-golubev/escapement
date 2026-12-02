@@ -92,7 +92,17 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["**/ui/**", "**/browser/**", "**/app/**"],
+                    "group": [
+                      "**/ui/**",
+                      "**/browser/**",
+                      "**/app/**",
+                      "**/pages/**",
+                      "**/projects/**",
+                      "**/components/**",
+                      "**/queries/**",
+                      "effect/ui",
+                      "effect/ui/**"
+                    ],
                     "message": "Imports go one way: app → ui → services, browser → services. A service has the interface and the browser only through its ports."
                   },
                   {
@@ -164,6 +174,12 @@
                     "group": [
                       "**/ui/**",
                       "**/app/**",
+                      "**/pages/**",
+                      "**/projects/**",
+                      "**/components/**",
+                      "**/queries/**",
+                      "effect/ui",
+                      "effect/ui/**",
                       "preact",
                       "preact/**",
                       "react",
@@ -359,6 +375,186 @@
           }
         }
       }
+    },
+    // The new interface, on effect/ui: pages, a folder per feature, components, queries. The old ui/ lives beside it
+    // until the shell; Biome takes a rule's options whole from the last override that sets them, so each folder below
+    // repeats this ban.
+    {
+      "includes": [
+        "apps/web/src/**",
+        "!apps/web/src/ui/**",
+        "!apps/web/src/services/**",
+        "!apps/web/src/browser/**",
+        "!apps/web/src/app/**"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**/ui/**",
+                      "!effect/ui/**",
+                      "**/browser/**",
+                      "**/app/**",
+                      "preact",
+                      "preact/**",
+                      "react",
+                      "react/**",
+                      "react-dom",
+                      "react-dom/**",
+                      "@effect/atom-react",
+                      "@effect/atom-react/**",
+                      "@effect/platform-browser",
+                      "@effect/platform-browser/**",
+                      "y-indexeddb",
+                      "y-indexeddb/**"
+                    ],
+                    "message": "Imports go one way: app \u2192 pages \u2192 features \u2192 components and queries \u2192 services. The new interface has storage and the browser only through services, and nothing of the old one."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    // components/: what several features draw, knowing none of them.
+    {
+      "includes": ["apps/web/src/components/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**/ui/**",
+                      "!effect/ui/**",
+                      "**/browser/**",
+                      "**/app/**",
+                      "preact",
+                      "preact/**",
+                      "react",
+                      "react/**",
+                      "react-dom",
+                      "react-dom/**",
+                      "@effect/atom-react",
+                      "@effect/atom-react/**",
+                      "@effect/platform-browser",
+                      "@effect/platform-browser/**",
+                      "y-indexeddb",
+                      "y-indexeddb/**"
+                    ],
+                    "message": "Imports go one way: app \u2192 pages \u2192 features \u2192 components and queries \u2192 services. The new interface has storage and the browser only through services, and nothing of the old one."
+                  },
+                  {
+                    "group": ["**/pages/**", "**/projects/**", "**/queries/**"],
+                    "message": "A component knows no feature, page or query: they give it what to draw."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    // queries/: what the interface reads, through services.
+    {
+      "includes": ["apps/web/src/queries/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**/ui/**",
+                      "!effect/ui/**",
+                      "**/browser/**",
+                      "**/app/**",
+                      "preact",
+                      "preact/**",
+                      "react",
+                      "react/**",
+                      "react-dom",
+                      "react-dom/**",
+                      "@effect/atom-react",
+                      "@effect/atom-react/**",
+                      "@effect/platform-browser",
+                      "@effect/platform-browser/**",
+                      "y-indexeddb",
+                      "y-indexeddb/**"
+                    ],
+                    "message": "Imports go one way: app \u2192 pages \u2192 features \u2192 components and queries \u2192 services. The new interface has storage and the browser only through services, and nothing of the old one."
+                  },
+                  {
+                    "group": [
+                      "**/pages/**",
+                      "**/projects/**",
+                      "**/components/**",
+                      "effect/ui/html",
+                      "effect/ui/html/**",
+                      "effect/ui/kit",
+                      "effect/ui/kit/**"
+                    ],
+                    "message": "A query reads through services and draws nothing: pages, features and components read it."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    // A feature: its components and the commands they run.
+    {
+      "includes": ["apps/web/src/projects/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "**/ui/**",
+                      "!effect/ui/**",
+                      "**/browser/**",
+                      "**/app/**",
+                      "preact",
+                      "preact/**",
+                      "react",
+                      "react/**",
+                      "react-dom",
+                      "react-dom/**",
+                      "@effect/atom-react",
+                      "@effect/atom-react/**",
+                      "@effect/platform-browser",
+                      "@effect/platform-browser/**",
+                      "y-indexeddb",
+                      "y-indexeddb/**"
+                    ],
+                    "message": "Imports go one way: app \u2192 pages \u2192 features \u2192 components and queries \u2192 services. The new interface has storage and the browser only through services, and nothing of the old one."
+                  },
+                  {
+                    "group": ["**/pages/**"],
+                    "message": "Imports go down: pages \u2192 features."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   ],
   "plugins": [
@@ -396,7 +592,6 @@
         "!**/packages/engine/test/shared-memory.ts",
         // The old interface's tests, until the new interface comes with its own.
         "!**/apps/web/test/page.test.tsx",
-        "!**/apps/web/test/ui/projects.test.tsx",
         "!**/apps/web/e2e/page.ts"
       ]
     }

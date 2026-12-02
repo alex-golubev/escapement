@@ -51,30 +51,44 @@ export const ProjectLists = Context.Service<ProjectLists>('ProjectLists')
 export const listNew = (list: ProjectList, id: Id) =>
   Effect.flatMap(DateTime.now, (opened) => list.add({ id, name: newName, opened }))
 
-/** The list didn't open or answer: whether the address names a project here can't be told. */
-export class ListUnavailable extends Data.TaggedError('ListUnavailable') {}
+/** The list didn't open or answer: what it holds can't be told. */
+export class ListUnavailable extends Schema.TaggedError<ListUnavailable, { readonly brand: unique symbol }>()(
+  'ListUnavailable',
+  {}
+) {}
 
 /** This browser keeps no project with the address's ID. */
 export class NotInBrowser extends Data.TaggedError('NotInBrowser') {}
 
+/** What `use` asks of the list, opened for it and closed after; unavailable if the list doesn't open or answer. */
+export const listedBy =
+  (lists: ProjectLists) =>
+  <A>(use: (list: ProjectList) => Effect.Effect<A, ListError>) =>
+    Effect.scoped(
+      Effect.flatMap(
+        lists.open,
+        Option.match({
+          onNone: () => Effect.fail(ListUnavailable.make({})),
+          onSome: (list) =>
+            use(list).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("The list of projects didn't answer", error.cause).pipe(
+                  Effect.andThen(Effect.fail(ListUnavailable.make({})))
+                )
+              )
+            )
+        })
+      )
+    )
+
 /** The project with this ID, from the list, as opened now: the list closes again. */
 export const openListed = (id: string) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const list = yield* Effect.fromOption(yield* (yield* ProjectLists).open).pipe(
-        Effect.mapError(() => new ListUnavailable())
-      )
-      const listed = yield* list.find(id).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("The list of projects didn't answer", error.cause).pipe(
-            Effect.andThen(Effect.fail(new ListUnavailable()))
-          )
-        ),
-        Effect.flatMap(Option.match({ onNone: () => Effect.fail(new NotInBrowser()), onSome: Effect.succeed }))
-      )
-      return { ...listed, opened: yield* DateTime.now } satisfies ListedProject
-    })
-  )
+  Effect.gen(function* () {
+    const listed = yield* listedBy(yield* ProjectLists)((list) => list.find(id)).pipe(
+      Effect.flatMap(Option.match({ onNone: () => Effect.fail(new NotInBrowser()), onSome: Effect.succeed }))
+    )
+    return { ...listed, opened: yield* DateTime.now } satisfies ListedProject
+  })
 
 /**
  * In the list, when the project was last opened. Not if the list refuses the write: it costs the order of the list,

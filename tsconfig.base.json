@@ -59,6 +59,7 @@
           "effect/http",
           "effect/crypto",
           "effect/persistence",
+          "effect/ui",
           "@effect/platform-browser"
         ],
         // Paths count from this file's folder, the repository's root; a pattern ends in a file name, as `**` alone matches none.
@@ -100,6 +101,7 @@
                 "effect/http",
                 "effect/crypto",
                 "effect/persistence",
+                "effect/ui",
                 "@effect/platform-browser",
                 "effect/Arbitrary",
                 "@effect/vitest"
