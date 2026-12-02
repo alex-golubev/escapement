@@ -1,5 +1,5 @@
 import { type ParamId, type Plugin, plugins, type StripParamId, strip } from '@escapement/engine-description'
-import { Boolean, Data, Equal, Option, Schema } from 'effect'
+import { Array, Data, Equal, Option, Schema } from 'effect'
 import { type Id, storedId } from './id'
 
 /** What a control this client turns sets. */
@@ -41,15 +41,19 @@ export const holding = (holds: Holds, target: HoldTarget, value: number): Holds 
 export const lettingGo = (holds: Holds, target: HoldTarget): Holds =>
   holds.filter((hold) => !Equal.equals(hold.target, target))
 
-/** `own` over `others`: theirs count only for the controls `own` doesn't hold, and of theirs for one, the first. */
+const sameTarget = (one: Hold, other: Hold) => Equal.equals(one.target, other.target)
+
+/**
+ * `own` over `others`: theirs count only for the controls `own` doesn't hold, and of theirs for one, the first. With
+ * nothing of theirs to add it is `own` itself, so what holds it sees no change.
+ */
 export const heldOver = (own: Holds, others: Holds): Holds =>
-  others.reduce<Holds>(
-    (held, hold) =>
-      Boolean.match(
-        held.some(({ target }) => Equal.equals(target, hold.target)),
-        { onTrue: () => held, onFalse: () => [...held, hold] }
-      ),
-    own
+  Array.match(
+    Array.dedupeWith(
+      others.filter((hold) => !own.some((mine) => sameTarget(mine, hold))),
+      sameTarget
+    ),
+    { onEmpty: () => own, onNonEmpty: (theirs) => [...own, ...theirs] }
   )
 
 const param = Schema.Literals(Object.values(plugins).flatMap(({ params }) => params.map(({ id }) => id)))
@@ -74,7 +78,10 @@ const targetOf = (target: typeof heldTarget.Type): HoldTarget =>
 
 /** Anything but a list is no holds. */
 const entries = (found: unknown): ReadonlyArray<unknown> =>
-  Option.getOrElse(Option.liftPredicate(found, Array.isArray), () => [])
+  Option.getOrElse(
+    Option.liftPredicate(found, (value) => Array.isArray(value)),
+    () => []
+  )
 
 /**
  * The holds another client tells of, read as anything, since other clients, other versions and bugs send them: one

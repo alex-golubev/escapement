@@ -94,7 +94,7 @@ describe("the debug page's drums", () => {
   const drums = hashes.map((hash) => ({ hash }))
   /** Each drum's sound: a constant at its own level, long enough to fill the blocks a test hears. */
   const level = (drum: number) => 0.1 * (drum + 1)
-  const soundOf = (drum: number) => [new Float32Array(4096).fill(level(drum))]
+  const soundOf = (drum: number) => [Float32Array.from({ length: 4096 }, () => level(drum))]
 
   const apply = (engine: TestEngine, change: Option.Option<TestGraphChange>): TestGraph => {
     const { graph, transaction } = Option.getOrThrow(change)

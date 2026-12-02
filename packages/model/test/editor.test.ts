@@ -11,7 +11,6 @@ import {
   editorOf,
   moveClip,
   newWriter,
-  type Project,
   renameTrack,
   setMute,
   setTempo,
@@ -234,15 +233,17 @@ describe('an editor', () => {
       (editor) => editor.setMasterParam(slot.id, 'cutoff', 500)
     ]
     editing(doc, (editor) => {
-      const states: Array<Project> = [projectOf(doc)]
-      edits.forEach((edit) => {
-        expect(edit(editor)).toBe(true)
-        states.push(projectOf(doc))
-      })
+      const states = [
+        projectOf(doc),
+        ...edits.map((edit) => {
+          expect(edit(editor)).toBe(true)
+          return projectOf(doc)
+        })
+      ]
       expect(cutoffOf(doc)).toBe(500)
       states
         .slice(0, -1)
-        .reverse()
+        .toReversed()
         .forEach((state) => {
           expect(editor.undo()).toBe(true)
           expect(projectOf(doc)).toEqual(state)

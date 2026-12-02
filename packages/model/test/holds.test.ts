@@ -38,6 +38,9 @@ test("a client's own holds play over others'; of others' for one control, the fi
     { target: kick, value: 0.9 },
     { target: tempo, value: 140 }
   ])
+  // Nothing of theirs to add: the same holds, so an atom of them doesn't change.
+  expect(heldOver(own, others.slice(0, 1))).toBe(own)
+  expect(readHolds([])).toBe(noHolds)
 })
 
 test("another client's holds are read as it sent them, as targets this client compares", () => {

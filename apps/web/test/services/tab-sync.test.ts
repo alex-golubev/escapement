@@ -261,7 +261,9 @@ test('a message that is not one, or is broken, is logged and left out, and the t
       stranger.postMessage(new Uint8Array([presenceMessage, 3, 1, 2, 3]))
       // Each tab logs each.
       yield* until(() => logged().length >= 6 && yjsErrors.mock.calls.length >= 2)
-      expect(logged().flatMap(({ message }) => message)).toEqual(Array(6).fill(expect.any(TabMessageBroken)))
+      expect(logged().flatMap(({ message }) => message)).toEqual(
+        Array.from({ length: 6 }, () => expect.any(TabMessageBroken))
+      )
       setTempo(here, by, 150)
       yield* until(() => tempoOf(there) === 150)
     }).pipe(Effect.provide(layer))
@@ -358,7 +360,7 @@ test("a knob turned in one tab plays in another's engine as it turns, never goin
       const played = volumes()
       expect(played.length).toBeGreaterThan(1)
       expect(played.every((value) => moves.includes(value))).toBe(true)
-      expect(played).toEqual([...played].sort((x, y) => y - x))
+      expect(played).toEqual(played.toSorted((x, y) => y - x))
       expect(played.at(-1)).toBe(0.3)
       expect(projectOf(there).tracks[0].strip.volume).toBe(0.3)
     })
@@ -424,7 +426,7 @@ test("a tab's own turn plays over another's; of two others turning one control, 
       registry.set(b.session.holds, holding(noHolds, target, 0.6))
       registry.set(c.session.holds, holding(noHolds, target, 0.9))
       // Of the two others, the one with the lower client number, whichever is heard first; and it stays so.
-      const [first, second] = [b, c].sort((x, y) => x.session.doc.clientID - y.session.doc.clientID)
+      const [first, second] = [b, c].toSorted((x, y) => x.session.doc.clientID - y.session.doc.clientID)
       const heldIn = (holds: Holds) => heldValue(holds, target)
       yield* until(() =>
         Equal.equals(heldIn(registry.get(a.session.heldElsewhere)), heldIn(registry.get(first.session.holds)))

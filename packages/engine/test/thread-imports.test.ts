@@ -32,7 +32,7 @@ const packagesOf = (entry: string) => {
       plugins: [recorder],
       build: { write: false, rolldownOptions: { input: entry } }
     })
-  ).pipe(Effect.map(() => [...packages].sort()))
+  ).pipe(Effect.map(() => [...packages].toSorted()))
 }
 
 // The threads start with nothing of the page's, Effect included: each package here is a choice.

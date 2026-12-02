@@ -34,7 +34,7 @@ layer(Layer.mergeAll(NodeServices.layer, Digest.layerWebCrypto))('the samples', 
       const fs = yield* FileSystem.FileSystem
       // Hidden files are the system's own, such as Finder's .DS_Store.
       const present = (yield* fs.readDirectory(folder)).filter((name) => !name.startsWith('.'))
-      expect(present.sort()).toEqual([...samples.map(({ file }) => file), 'manifest.json'].sort())
+      expect(present.toSorted()).toEqual([...samples.map(({ file }) => file), 'manifest.json'].toSorted())
       expect(samples.map(({ recipe }) => recipe)).toEqual(recipes.map(({ id }) => id))
     })
   )
