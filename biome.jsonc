@@ -35,6 +35,10 @@
         "useArrowFunction": "error",
         "useFlatMap": "error"
       },
+      // Data isn't changed in place, and a reduce that spreads what it gathered copies it each step: map or flatMap.
+      "performance": {
+        "noAccumulatingSpread": "error"
+      },
       "suspicious": {
         "noAssignInExpressions": "error",
         "noImportCycles": "error",
@@ -388,7 +392,12 @@
         "!**/packages/engine/src/threads.ts",
         "!**/packages/engine/src/transactions.ts",
         "!**/apps/web/src/ui/parts/frames.ts",
-        "!**/tools/src/sounds.ts"
+        "!**/tools/src/sounds.ts",
+        "!**/packages/engine/test/shared-memory.ts",
+        // The old interface's tests, until the new interface comes with its own.
+        "!**/apps/web/test/page.test.tsx",
+        "!**/apps/web/test/ui/projects.test.tsx",
+        "!**/apps/web/e2e/page.ts"
       ]
     }
   ],

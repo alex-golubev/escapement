@@ -45,11 +45,13 @@ of it there, with the reason.
 
 - No flow steered by hand. Choose with Effect — `Option`, `Boolean.match`, `Match`, or a lookup in a record — not `if`,
   `?:` or `switch`. Repeat with `Array`'s functions or `Effect.repeat`, not a loop. Handle a failure with Effect —
-  `Effect.try`, `catchTag` — not `try`.
+  `Effect.try`, `catchTag` — not `try`, and fail with it — `Effect.fail`, `Effect.die` — not `throw`.
+- No data changed in place with `push`, `sort`, `splice`, `delete` or `++`: a new array or object instead. A test records
+  the calls of its fake with `vi.fn`, and has it fail with `mockThrow`.
 - `biome-plugins/declarative.grit` flags each of these, `let`, `function` and a class of our own, in the `.ts` and `.js`
   files, the page's `main.tsx` and the tests' `.tsx`, outside the files `biome.jsonc` leaves out; the interface's other
   `.tsx` files aren't covered yet. Biome's own rules in `biome.jsonc` keep the rest: `const` for a name never set again,
-  no `var`, no assigning a parameter.
+  no `var`, no assigning a parameter, no `.reduce` that spreads what it gathered.
 - What comes from outside the program comes through Effect: time from `Clock`, chance from `Random`, waits from
   `Effect.sleep`, logs from `Effect.log`, the network from `HttpClient`, settings from `Config`. No `async` functions,
   no `new Promise`.
