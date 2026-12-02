@@ -112,22 +112,25 @@ const readFields = <S extends Record<string, Read<unknown>>>(reads: S) =>
 /** The tick after the last: where the latest note can end. */
 export const latestEnd = lastTick + 1
 
-export const finite = Schema.decodeUnknownOption(Schema.Finite)
-const string = Schema.decodeUnknownOption(Schema.String)
-const boolean = Schema.decodeUnknownOption(Schema.Boolean)
+// A pattern's notes are read again on each change to it: plain values and a note's shape are checked with predicates,
+// at a fraction of what Schema's decoding costs. What has more to it, read once a clip or track, keeps Schema.
+const finiteNumber = (found: unknown): found is number => Number.isFinite(found)
+export const finite = (found: unknown) => Option.liftPredicate(found, finiteNumber)
+const string = (found: unknown) => Option.liftPredicate(found, Predicate.isString)
+const boolean = (found: unknown) => Option.liftPredicate(found, Predicate.isBoolean)
 const identifier = Schema.decodeUnknownOption(storedId)
 export const colour = Schema.decodeUnknownOption(storedColour)
 const sha256 = Schema.decodeUnknownOption(Schema.String.pipe(Schema.fromBrand('Sha256', Sha256)))
 const pluginRef = Schema.decodeUnknownOption(Schema.Struct({ id: Schema.Int, version: Schema.Int }))
 /** What makes a note itself; the rest has defaults. */
-const NoteFieldsRead = Schema.Struct({
-  tick: Schema.Finite,
-  len: Schema.optionalKey(Schema.Unknown),
-  key: Schema.optionalKey(Schema.Unknown),
-  vel: Schema.optionalKey(Schema.Unknown)
-})
-type NoteFieldsRead = typeof NoteFieldsRead.Type
-const noteFields = Schema.decodeUnknownOption(NoteFieldsRead)
+interface NoteFieldsRead {
+  readonly tick: number
+  readonly len?: unknown
+  readonly key?: unknown
+  readonly vel?: unknown
+}
+const isNoteFields = (found: unknown): found is NoteFieldsRead => Predicate.isObject(found) && finiteNumber(found.tick)
+const noteFields = (found: unknown) => Option.liftPredicate(found, isNoteFields)
 /** What makes a clip itself: no default puts it on a track, in time, or says what it plays. */
 const clipFields = Schema.decodeUnknownOption(
   Schema.Struct({
