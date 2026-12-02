@@ -36,9 +36,9 @@ describe('storing a sound', () => {
     engine.storeSample(sound(1, [ramp(partLength * 2 + 10), ramp(partLength * 2 + 10)]))
     const parts = 3 * 2
     Array.from({ length: parts }, () => engine.step())
-    expect(engine.answers).toEqual([])
+    expect(engine.answers()).toEqual([])
     engine.step()
-    expect(engine.answers).toEqual([stored(1)])
+    expect(engine.answers()).toEqual([stored(1)])
     // A last look for another sound.
     expect(runSteps(engine)).toBe(1)
   })
@@ -49,7 +49,7 @@ describe('storing a sound', () => {
     engine.storeSample(sound(2, [ramp(partLength + 1)]))
     // Begin and two parts for the first, then only a begin for the second, and a last look for more.
     expect(runSteps(engine)).toBe(3 + 1 + 1)
-    expect(engine.answers).toEqual([stored(1), stored(2)])
+    expect(engine.answers()).toEqual([stored(1), stored(2)])
   })
 
   test('sounds are stored one after another, in the order sent', () => {
@@ -57,14 +57,14 @@ describe('storing a sound', () => {
     engine.storeSample(sound(1, [ramp(partLength * 2)]))
     engine.storeSample(sound(2, [ramp(10)], 48_000, snare))
     runSteps(engine)
-    expect(engine.answers).toEqual([stored(1), stored(2)])
+    expect(engine.answers()).toEqual([stored(1), stored(2)])
   })
 
   test('a sound without frames is in at once', () => {
     const engine = startEngine()
     engine.storeSample(sound(1, [new Float32Array(0)]))
     runSteps(engine)
-    expect(engine.answers).toEqual([stored(1)])
+    expect(engine.answers()).toEqual([stored(1)])
   })
 
   test.each([
@@ -82,7 +82,7 @@ describe('storing a sound', () => {
     engine.storeSample(sound(1, channels, sampleRate))
     engine.storeSample(sound(2, [ramp(3)]))
     runSteps(engine)
-    expect(engine.answers).toEqual([refused(1, reason), stored(2)])
+    expect(engine.answers()).toEqual([refused(1, reason), stored(2)])
   })
 
   test('a NaN in the last part of a long sound refuses it there', () => {
@@ -91,7 +91,7 @@ describe('storing a sound', () => {
     channel[partLength * 2 + 4] = Number.NaN
     engine.storeSample(sound(1, [channel]))
     expect(runSteps(engine)).toBe(1 + 3 + 1)
-    expect(engine.answers).toEqual([refused(1, 'InvalidValue')])
+    expect(engine.answers()).toEqual([refused(1, 'InvalidValue')])
   })
 
   test.each([
@@ -103,7 +103,7 @@ describe('storing a sound', () => {
     expect(engine.samples.begin(kick, 48_000, channels, frames)).toBe('OutOfMemory')
     engine.storeSample(sound(1, [ramp(10)]))
     runSteps(engine)
-    expect(engine.answers).toEqual([stored(1)])
+    expect(engine.answers()).toEqual([stored(1)])
     expect(engine.settledPeak()).toBeCloseTo(fullVolumePeak / 2, 3)
   })
 
@@ -123,16 +123,16 @@ describe('storing a sound', () => {
     const open = engine.settledPeak()
     engine.send({ edits: filterEdits(200) })
     expect(engine.settledPeak()).toBeLessThan(open / 4)
-    expect(engine.answers).toEqual([])
+    expect(engine.answers()).toEqual([])
     expect(runSteps(engine)).toBe(Math.ceil(channel.length / partLength) - 1 + 1)
-    expect(engine.answers).toEqual([stored(1)])
+    expect(engine.answers()).toEqual([stored(1)])
   })
 
   test('a sound without channels is refused as malformed', () => {
     const engine = startEngine()
     engine.storeSample(sound(1, []))
     runSteps(engine)
-    expect(engine.answers).toEqual([refused(1, 'Malformed')])
+    expect(engine.answers()).toEqual([refused(1, 'Malformed')])
   })
 
   test.each([
@@ -154,7 +154,7 @@ describe('evicting a sound', () => {
     engine.storeSample(sound(2, [channel]))
     // Begin and two parts, the eviction, begin and two parts again, and a last look for more.
     expect(runSteps(engine)).toBe(3 + 1 + 3 + 1)
-    expect(engine.answers).toEqual([stored(1), stored(2)])
+    expect(engine.answers()).toEqual([stored(1), stored(2)])
   })
 
   test('takes a step of its own between a sound’s parts and the next sound', () => {
@@ -176,11 +176,11 @@ describe('evicting a sound', () => {
     engine.storeSample(sound(1, [channel]))
     engine.storeSample(sound(2, [channel], 48_000, snare))
     runSteps(engine)
-    expect(engine.answers).toEqual([stored(1), refused(2, 'OutOfMemory')])
+    expect(engine.answers()).toEqual([stored(1), refused(2, 'OutOfMemory')])
     engine.evictSample(kick)
     engine.storeSample(sound(3, [channel], 48_000, snare))
     runSteps(engine)
-    expect(engine.answers.slice(2)).toEqual([stored(3)])
+    expect(engine.answers().slice(2)).toEqual([stored(3)])
   })
 
   test('held by a sampler, gives its memory back only once the sampler is gone', () => {
@@ -195,13 +195,13 @@ describe('evicting a sound', () => {
     engine.evictSample(kick)
     engine.storeSample(sound(2, [channel], 48_000, snare))
     runSteps(engine)
-    expect(engine.answers).toEqual([stored(1), refused(2, 'OutOfMemory')])
+    expect(engine.answers()).toEqual([stored(1), refused(2, 'OutOfMemory')])
     engine.send({ edits: [DeviceEdit.DestroyNode({ node: sampler })] })
     Array.from({ length: rampBlocks + 1 }, engine.peak)
     expect(engine.builder.collect()).toBe(0)
     engine.storeSample(sound(3, [channel], 48_000, snare))
     runSteps(engine)
-    expect(engine.answers.slice(2)).toEqual([stored(3)])
+    expect(engine.answers().slice(2)).toEqual([stored(3)])
     expect(engine.readEvents()).toEqual([])
   })
 })

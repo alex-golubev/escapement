@@ -1,7 +1,6 @@
 import { MidiKey, Sha256, Tick } from '@escapement/engine-description'
 import { Option } from 'effect'
 import { ByteBuffer } from 'flatbuffers'
-import { RingBuffer } from 'ringbuf.js'
 import { expect, test } from 'vitest'
 import { createCommandRing, messageWriter } from '../src/command-ring'
 import { encodeCommand } from '../src/commands'
@@ -10,13 +9,7 @@ import { handleOf, NodeHandle, PatternHandle } from '../src/handles'
 import * as Wire from '../src/schema/engine'
 import { transactionWriter, type Written } from '../src/transactions'
 import { batchOf, filter, marker, setVolume, tone } from './harness'
-
-const readAll = (storage: SharedArrayBuffer) => {
-  const ring = new RingBuffer(storage, Uint8Array)
-  const bytes = new Uint8Array(ring.availableRead())
-  ring.pop(bytes)
-  return bytes
-}
+import { takeBytes } from './shared-memory'
 
 const numberOf = (written: Written) => Option.getOrUndefined(Option.map(batchOf(written), ({ number }) => number))
 
@@ -25,7 +18,7 @@ const volume = setVolume(0.5)
 test('live edits alone go into the ring as they are', () => {
   const ring = createCommandRing()
   expect(transactionWriter(messageWriter(ring))({ commands: [volume] })).toEqual({})
-  expect(readAll(ring)).toEqual(encodeCommand(volume))
+  expect(takeBytes(ring)).toEqual(encodeCommand(volume))
 })
 
 test('each batch takes the next number, and its marker goes before the live edits', () => {
@@ -35,7 +28,7 @@ test('each batch takes the next number, and its marker goes before the live edit
   const numbers = [write({ edits, commands: [volume] }), write({ commands: [volume] }), write({ edits })].map(numberOf)
   expect(numbers).toEqual([1, undefined, 2])
   const expected = [marker(1), encodeCommand(volume), encodeCommand(volume), marker(2)]
-  expect(readAll(ring)).toEqual(new Uint8Array(Buffer.concat(expected)))
+  expect(takeBytes(ring)).toEqual(new Uint8Array(Buffer.concat(expected)))
 })
 
 test('a transaction without room in the ring sends nothing and leaves its number to the next', () => {
@@ -43,7 +36,7 @@ test('a transaction without room in the ring sends nothing and leaves its number
   const write = transactionWriter(messageWriter(ring))
   const edits = [DeviceEdit.Reset({ epoch: 1 })]
   expect(write({ edits, commands: [volume] })).toBe(false)
-  expect(readAll(ring).length).toBe(0)
+  expect(takeBytes(ring).length).toBe(0)
   expect(numberOf(write({ edits }))).toBe(1)
 })
 

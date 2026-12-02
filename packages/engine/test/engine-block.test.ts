@@ -1,6 +1,5 @@
 import { MidiKey, plugins, Tick } from '@escapement/engine-description'
 import { Option } from 'effect'
-import { RingBuffer } from 'ringbuf.js'
 import { expect, test } from 'vitest'
 import { breakStream } from '../src/command-ring'
 import { Command, encodeCommand, LoopTicks, PageNote, noPlace } from '../src/commands'
@@ -25,6 +24,7 @@ import {
   unknownKind,
   wrongSize
 } from './harness'
+import { putBytes, waitingBytes } from './shared-memory'
 
 test('the engine plays in the shared memory the page creates', () => {
   const engine = startEngine()
@@ -167,7 +167,7 @@ test('messages that wrap around the end of the ring arrive intact', () => {
 
 test('after a size prefix near the 32-bit limit, the engine plays on, reports it once and takes no more commands', () => {
   const engine = startEngine()
-  new RingBuffer(engine.commandRing, Uint8Array).push(new Uint8Array([0xfc, 0xff, 0xff, 0xff]))
+  putBytes(engine.commandRing, new Uint8Array([0xfc, 0xff, 0xff, 0xff]))
   engine.peak()
   engine.send(live(setVolume(0.25)))
   expect(engine.settledPeak()).toBeCloseTo(fullVolumePeak / 2, 3)
@@ -247,7 +247,7 @@ const rejectionBytes = () => {
   const engine = startEngine()
   engine.send(live(missingNode))
   engine.peak()
-  return new RingBuffer(engine.eventRing, Uint8Array).availableRead()
+  return waitingBytes(engine.eventRing)
 }
 
 test('events that find the event ring full are lost whole and counted on the telemetry board', () => {
@@ -331,7 +331,7 @@ test('the audio thread never touches the heap, from its start on', () => {
   cramped.send(live(...Array.from({ length: 10 }, () => missingNode)))
   cramped.peak()
   expect(cramped.readTelemetry()?.lostEvents).toBe(6)
-  new RingBuffer(cramped.commandRing, Uint8Array).push(new Uint8Array([0xfc, 0xff, 0xff, 0xff]))
+  putBytes(cramped.commandRing, new Uint8Array([0xfc, 0xff, 0xff, 0xff]))
   cramped.peak()
   expect([roomy, cramped].map((engine) => engine.readTelemetry()?.heapCalls)).toEqual([0, 0])
 })

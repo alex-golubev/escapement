@@ -8,6 +8,7 @@ import {
 } from '../src/telemetry'
 import { handleOf } from '../src/handles'
 import { meterCount } from '../src/protocol'
+import { fillWords } from './shared-memory'
 
 const engineWords = (
   counts: readonly [blocks: number, epoch: number, lostEvents: number, lostNotes: number, heapCalls: number],
@@ -75,11 +76,10 @@ test("the meters in use reach the page, each under its node's handle, and the wo
   // A record past the count, as one left from a node gone.
   written.set([9, 0, 0, 1, 1], 15 + 2 * 5)
   // The board's words past what a write copies keep what they had.
-  const words = new Uint32Array(board)
-  words.fill(0xdead, 1 + 15 + 2 * 5)
+  fillWords(board, 0xdead, 1 + 15 + 2 * 5)
   telemetryWriter(board)(written, 0, untimed)
   expect(telemetryReader(board)()?.meters).toEqual(meters)
-  expect(words[1 + 15 + 2 * 5]).toBe(0xdead)
+  expect(new Uint32Array(board)[1 + 15 + 2 * 5]).toBe(0xdead)
   // However many the engine says it has, no more than there are.
   written.set([meterCount + 1], 14)
   telemetryWriter(board)(written, 0, untimed)
