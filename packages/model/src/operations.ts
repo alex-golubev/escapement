@@ -40,18 +40,7 @@ import {
 import { type Id, newId } from './id'
 import type { Clip, Note } from './project'
 import { samePlace, withMoved, withPut, withStretched } from './notes'
-import {
-  colour,
-  finite,
-  ignore,
-  inOrder,
-  isDeleted,
-  latestEnd,
-  readClip,
-  readNotes,
-  readPluginName,
-  readTrack
-} from './read'
+import { colour, finite, inOrder, isDeleted, latestEnd, readClip, readNotes, readPluginName, readTrack } from './read'
 import { defaultNote } from './time'
 import { trackStrip } from './track-strip'
 import { newWriter, type Writer } from './writer'
@@ -132,7 +121,7 @@ const liveTrack = ({ tracks }: ProjectMaps, id: Id) => live(mapAt(tracks, id))
 const liveClip = (maps: ProjectMaps, id: Id) =>
   Option.gen(function* () {
     const map = yield* live(mapAt(maps.clips, id))
-    const read = yield* readClip(ignore, maps.clips, id)
+    const read = yield* readClip(maps.clips, id).value
     yield* liveTrack(maps, read.track)
     return { map, read }
   })
@@ -183,7 +172,7 @@ const rewritten = (
 const notesOfClip = (doc: Y.Doc, clip: Id) =>
   Option.map(liveClip(projectMaps(doc), clip), ({ read }) => {
     const notes = patternNotes(doc, read.pattern)
-    return { notes, read: readNotes(notes) }
+    return { notes, read: readNotes(notes).value }
   })
 
 /** A note of a live clip's pattern, with the pattern's notes. */
@@ -604,7 +593,7 @@ export const synth: NewInstrument = { plugin: plugins.synth, sounds: {} }
 export const addTrack = (doc: Y.Doc, by: Writer, instrument: NewInstrument = synth): Option.Option<Id> => {
   const maps = projectMaps(doc)
   return Option.map(Option.liftPredicate(maps, holdsProject), () => {
-    const live = inOrder(idsOf(maps.tracks).flatMap((id) => Option.toArray(readTrack(ignore, maps.tracks, id))))
+    const live = inOrder(idsOf(maps.tracks).flatMap((id) => Option.toArray(readTrack(maps.tracks, id).value)))
     const name = freeName(
       instrument.plugin.label,
       live.map(({ name }) => name)
