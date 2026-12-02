@@ -4,7 +4,7 @@ import { addClip, addTrack, createProject, editorOf, followProject, Id, newWrite
 import { Effect, Option } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { AtomRegistry } from 'effect/reactivity'
-import { expect } from 'vitest'
+import { expect, vi } from 'vitest'
 import * as Y from 'yjs'
 import { registryOptions } from '../../src/app/core'
 import { projectViewOf } from '../../src/services/project-view'
@@ -187,15 +187,16 @@ it.live('the scroll is written once it stands, the rest at once; opened again, t
     const { doc } = twoTracks()
     const registry = yield* AtomRegistry.AtomRegistry
     const kept = yield* viewStoreOf(store, Id('project'), () => true)
-    const written: Array<View> = []
+    const write = vi.fn<(view: View) => void>()
     const watched = {
       ...kept,
       save: (view: View) =>
         Effect.andThen(
-          Effect.sync(() => written.push(view)),
+          Effect.sync(() => write(view)),
           kept.save(view)
         )
     }
+    const written = () => write.mock.calls.map(([view]) => view)
     yield* Effect.scoped(
       Effect.gen(function* () {
         const view = yield* projectViewOf(watched, yield* followProject(doc), centres)
@@ -204,11 +205,11 @@ it.live('the scroll is written once it stands, the rest at once; opened again, t
         registry.set(view.rackScroll, 3.75)
         view.fold(true)
         yield* Effect.yieldNow
-        expect(written.map(({ panel, scroll }) => ({ panel, scroll }))).toEqual([
+        expect(written().map(({ panel, scroll }) => ({ panel, scroll }))).toEqual([
           { panel: { share: 44, folded: true }, scroll: { arrangement: { down: 0, across: 0 }, rack: 0 } }
         ])
         yield* Effect.sleep('400 millis')
-        expect(written.map(({ scroll }) => scroll)).toEqual([
+        expect(written().map(({ scroll }) => scroll)).toEqual([
           { arrangement: { down: 0, across: 0 }, rack: 0 },
           { arrangement: { down: 1.5, across: 3.75 }, rack: 3.75 }
         ])

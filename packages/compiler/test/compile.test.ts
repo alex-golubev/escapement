@@ -64,7 +64,7 @@ import {
 } from '@escapement/model'
 import { Array, Boolean, Deferred, Effect, Exit, Fiber, Option, Order } from 'effect'
 import { Atom, AtomRegistry } from 'effect/reactivity'
-import { describe, expect, it } from '@effect/vitest'
+import { describe, expect, it, vi } from '@effect/vitest'
 import * as Y from 'yjs'
 import { type Compiler, compile, type SoundStatus } from '../src'
 
@@ -125,11 +125,11 @@ interface Run {
   readonly pattern: Id
   readonly slot: Id
   readonly compiler: Compiler
-  /** Each transaction sent, the refused ones too. */
-  readonly sent: Array<Transaction>
-  readonly stored: Array<Sha256>
-  readonly evicted: Array<Sha256>
-  readonly shown: Array<readonly [Sha256, SoundStatus['_tag']]>
+  /** Each transaction sent: the refused ones too, and one that hit the bug. */
+  readonly sent: () => ReadonlyArray<Transaction>
+  readonly stored: () => ReadonlyArray<Sha256>
+  readonly evicted: () => ReadonlyArray<Sha256>
+  readonly shown: () => ReadonlyArray<readonly [Sha256, SoundStatus['_tag']]>
   /** The engine finds no room for the next one. */
   readonly refuseNext: () => void
   /** From now on a send throws, as a bug in the ring or the protocol would. */
@@ -192,22 +192,14 @@ const compiled = (
   const clip = Option.getOrThrow(addClip(doc, by, { track: tracks[0], tick: Tick(0) }))
   putFilterOnMaster(doc)
   const { clips, master } = readProject(doc).value
-  const sent: Array<Transaction> = []
-  const stored: Array<Sha256> = []
-  const evicted: Array<Sha256> = []
-  const shown: Array<readonly [Sha256, SoundStatus['_tag']]> = []
-  const room = { refuse: false }
-  const keep: Send = (transaction) => {
-    sent.push(transaction)
-    const taken = !room.refuse
-    room.refuse = false
-    return taken
-  }
-  const throwing: Send = () => {
-    throw new Error('The ring took a message it should not have')
-  }
-  const sending = { send: Boolean.match(broken, { onTrue: () => throwing, onFalse: () => keep }) }
-  const send: Send = (transaction) => sending.send(transaction)
+  const bug = new Error('The ring took a message it should not have')
+  const send = Boolean.match(broken, {
+    onTrue: () => vi.fn<Send>().mockThrow(bug),
+    onFalse: () => vi.fn<Send>(() => true)
+  })
+  const stored = vi.fn<(hash: Sha256) => void>()
+  const evictSample = vi.fn<(hash: Sha256) => boolean>(() => true)
+  const shown = vi.fn<(hash: Sha256, status: SoundStatus['_tag']) => void>()
   const listening = batchedState(newListening)
   const running = Atom.make(runsFirst)
   const holds = batchedState<Holds>(noHolds)
@@ -222,11 +214,8 @@ const compiled = (
       { listening, holds, playing, place, auditions },
       {
         send,
-        storeSample: (hash) => storing.pipe(Effect.andThen(Effect.sync(() => void stored.push(hash)))),
-        evictSample: (hash) => {
-          evicted.push(hash)
-          return true
-        },
+        storeSample: (hash) => storing.pipe(Effect.andThen(Effect.sync(() => stored(hash)))),
+        evictSample,
         running
       },
       {
@@ -234,7 +223,7 @@ const compiled = (
           Option.liftPredicate(hash, (hash) => hash !== other).pipe(
             Option.map(() => Effect.succeed({ sampleRate: 48_000, channels: [] }))
           ),
-        show: (hash, status) => Effect.sync(() => void shown.push([hash, status._tag]))
+        show: (hash, status) => Effect.sync(() => shown(hash, status._tag))
       }
     )
     yield* use({
@@ -244,16 +233,12 @@ const compiled = (
       pattern: clips[0].pattern,
       slot: master.slots[0].id,
       compiler,
-      sent,
-      stored,
-      evicted,
-      shown,
-      refuseNext: () => {
-        room.refuse = true
-      },
-      breakSending: () => {
-        sending.send = throwing
-      },
+      sent: () => send.mock.calls.map(([transaction]) => transaction),
+      stored: () => stored.mock.calls.map(([hash]) => hash),
+      evicted: () => evictSample.mock.calls.map(([hash]) => hash),
+      shown: () => shown.mock.calls,
+      refuseNext: () => void send.mockReturnValueOnce(false),
+      breakSending: () => void send.mockThrow(bug),
       solo: (track) => registry.update(listening, (state) => toggledSolo(state, track)),
       setRunning: (value) => registry.set(running, value),
       hold: (target, value) =>
@@ -280,17 +265,17 @@ const clipsIn = (edit: DeviceEdit | undefined) =>
 
 /** Each transaction sent after the first, which builds everything. */
 const changes = (run: Run, act: () => void) => {
-  const from = run.sent.length
+  const from = run.sent().length
   act()
-  return run.sent.slice(from)
+  return run.sent().slice(from)
 }
 
 /** Whether a rebuild found room, and each transaction it sent. */
 const rebuilding = (run: Run) =>
   Effect.gen(function* () {
-    const from = run.sent.length
+    const from = run.sent().length
     const taken = yield* run.compiler.rebuild
-    return { taken, sent: run.sent.slice(from) }
+    return { taken, sent: run.sent().slice(from) }
   })
 
 const setSound = (doc: Y.Doc, track: Id, sound: Sha256) =>
@@ -331,7 +316,7 @@ describe('the compiler', () => {
           expect(stored.pollUnsafe()).toBeUndefined()
           yield* Deferred.succeed(loaded, undefined)
           yield* Fiber.join(stored)
-          expect(run.shown).toEqual([
+          expect(run.shown()).toEqual([
             [kick, 'Stored'],
             [snare, 'Stored']
           ])
@@ -345,14 +330,14 @@ describe('the compiler', () => {
       (run) =>
         Effect.gen(function* () {
           const { doc, tracks, clip } = run
-          expect(run.sent).toHaveLength(1)
+          expect(run.sent()).toHaveLength(1)
           addNote(doc, by, clip, step(0))
           setTrackStrip(doc, by, tracks[1], 'volume', 0.3)
           setSound(doc, tracks[1], other)
-          expect(run.sent).toHaveLength(1)
+          expect(run.sent()).toHaveLength(1)
           yield* settled(run)
-          expect(run.stored).toEqual([kick, snare])
-          expect(run.evicted).toEqual([snare])
+          expect(run.stored()).toEqual([kick, snare])
+          expect(run.evicted()).toEqual([snare])
           const snareAgain = NodeHandle((1 << 16) | 3)
           expect(changes(run, () => run.setRunning(true))).toEqual([
             {
@@ -519,8 +504,7 @@ describe('the compiler', () => {
   it.effect('first builds everything the project has, in one transaction, and stores its sounds', () =>
     compiled((run) =>
       Effect.gen(function* () {
-        const { sent, stored, shown } = run
-        expect(sent).toEqual([
+        expect(run.sent()).toEqual([
           {
             edits: [
               sampler(kickNode, kick),
@@ -544,8 +528,8 @@ describe('the compiler', () => {
           }
         ])
         yield* settled(run)
-        expect(stored).toEqual([kick, snare])
-        expect(shown).toEqual([
+        expect(run.stored()).toEqual([kick, snare])
+        expect(run.shown()).toEqual([
           [kick, 'Stored'],
           [snare, 'Stored']
         ])
@@ -598,7 +582,7 @@ describe('the compiler', () => {
     compiled(
       ({ sent }) =>
         Effect.sync(() => {
-          expect(sent[0].commands).toEqual([Command.SetTempo({ bpm: 120 }), transport(true)])
+          expect(sent()[0].commands).toEqual([Command.SetTempo({ bpm: 120 }), transport(true)])
         }),
       { playing: true }
     )
@@ -660,13 +644,13 @@ describe('the compiler', () => {
             commands: []
           }
         ])
-        expect(run.evicted).toEqual([kick])
+        expect(run.evicted()).toEqual([kick])
         setSound(doc, tracks[1], other)
-        expect(run.evicted).toEqual([kick])
+        expect(run.evicted()).toEqual([kick])
         setSound(doc, tracks[0], other)
-        expect(run.evicted).toEqual([kick, snare])
+        expect(run.evicted()).toEqual([kick, snare])
         yield* settled(run)
-        expect(run.shown.slice(2)).toEqual([
+        expect(run.shown().slice(2)).toEqual([
           [kick, 'Evicted'],
           [other, 'Missing'],
           [snare, 'Evicted']
@@ -731,7 +715,7 @@ describe('the compiler', () => {
           notes.set('a', { ...note(60), vel: 0.5 })
           notes.set('c', note(62))
         })
-        expect(run.sent.at(-1)?.edits).toEqual([
+        expect(run.sent().at(-1)?.edits).toEqual([
           DeviceEdit.SetPattern({
             pattern: firstPattern,
             notes: [
@@ -752,7 +736,7 @@ describe('the compiler', () => {
             commands: []
           }
         ])
-        expect(run.evicted).toEqual([kick])
+        expect(run.evicted()).toEqual([kick])
       })
     )
   )
@@ -769,7 +753,7 @@ describe('the compiler', () => {
             notes.set('b', { tick: barTicks - 1, len: stepTicks, key: 62, vel: 1 })
             notes.set('c', { tick: barTicks, len: stepTicks, key: 64, vel: 1 })
           })
-          expect(run.sent.at(-1)).toEqual({
+          expect(run.sent().at(-1)).toEqual({
             edits: [
               DeviceEdit.SetPattern({
                 pattern: firstPattern,
@@ -785,13 +769,13 @@ describe('the compiler', () => {
           // As long as the document lets a note at the start be, longer than the wire's 32 bits can carry.
           doc.transact(() => notes.set('a', { tick: 0, len: 2 ** 32, key: 60, vel: 1 }))
           const longest = Math.floor(lastTick / barTicks) * barTicks
-          expect(run.sent.at(-1)?.commands).toEqual([transport(true, longest)])
-          expect(run.sent.at(-1)?.edits?.at(0)).toMatchObject({
+          expect(run.sent().at(-1)?.commands).toEqual([transport(true, longest)])
+          expect(run.sent().at(-1)?.edits?.at(0)).toMatchObject({
             notes: expect.arrayContaining([
               { tick: Tick(0), node: kickNode, key: MidiKey(60), velocity: 1, length: lastTick }
             ])
           })
-          expect(run.sent.at(-1)?.edits?.at(1)).toEqual(alone(firstPattern, longest))
+          expect(run.sent().at(-1)?.edits?.at(1)).toEqual(alone(firstPattern, longest))
         })
       )
   )
@@ -945,7 +929,7 @@ describe('the compiler', () => {
         ])
         run.refuseNext()
         setSound(doc, tracks[0], other)
-        expect(run.evicted).toEqual([kick])
+        expect(run.evicted()).toEqual([kick])
         run.refuseNext()
         expect(yield* run.compiler.rebuild).toBe(false)
         const [rebuilt] = changes(run, () => setTempo(doc, by, 90))
@@ -993,8 +977,8 @@ describe('the compiler', () => {
           ]
         })
         yield* settled(run)
-        expect(run.stored).toEqual([kick, snare])
-        expect(run.evicted).toEqual([])
+        expect(run.stored()).toEqual([kick, snare])
+        expect(run.evicted()).toEqual([])
         expect(changes(run, () => doc.transact(() => doc.getMap('meta').set('bpm', 120)))).toEqual([])
         expect(changes(run, () => setTempo(doc, by, 90))).toEqual([
           { edits: [], commands: [Command.SetTempo({ bpm: 90 })] }
@@ -1069,7 +1053,7 @@ describe('the compiler', () => {
             commands: []
           }
         ])
-        expect(run.evicted).toEqual([])
+        expect(run.evicted()).toEqual([])
       })
     )
   )
@@ -1116,7 +1100,7 @@ describe('the compiler', () => {
         setMute(doc, by, tracks[0], true)
         expect(changes(run, () => setInstrumentOn(doc, by, tracks[0], false))).toEqual([])
         expect(changes(run, () => setMute(doc, by, tracks[0], false))).toEqual([])
-        expect(run.evicted).toEqual([])
+        expect(run.evicted()).toEqual([])
       })
     )
   )
@@ -1378,7 +1362,7 @@ describe('the compiler', () => {
     compiled((run) =>
       Effect.gen(function* () {
         const { doc, tracks } = run
-        const missing = () => run.shown.filter(([hash, status]) => hash === other && status === 'Missing').length
+        const missing = () => run.shown().filter(([hash, status]) => hash === other && status === 'Missing').length
         setSound(doc, tracks[0], other)
         yield* settled(run)
         setTrackStrip(doc, by, tracks[1], 'volume', 0.5)
@@ -1387,7 +1371,7 @@ describe('the compiler', () => {
         yield* run.compiler.rebuild
         yield* settled(run)
         expect(missing()).toBe(2)
-        expect(run.stored).toEqual([kick, snare])
+        expect(run.stored()).toEqual([kick, snare])
       })
     )
   )

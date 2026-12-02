@@ -1,10 +1,10 @@
 import { compile } from '@escapement/compiler'
-import { type Command, NodeHandle, noPlace, setStripParam, type Transaction } from '@escapement/engine'
+import { type Command, NodeHandle, noPlace, type Send, setStripParam } from '@escapement/engine'
 import { plugins, Sha256 } from '@escapement/engine-description'
 import { addTrack, createProject, editorOf, HoldTarget, newWriter, readProject, setTrackStrip } from '@escapement/model'
 import { Cause, Effect, Logger, Option } from 'effect'
 import { Atom, AtomRegistry } from 'effect/reactivity'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { registryOptions } from '../../src/app/core'
 import { sessionOf } from '../../src/services/session'
@@ -30,7 +30,7 @@ test('a turn plays each move at once and writes the document once, its last valu
     withKick(doc)
     const session = yield* sessionOf(savedIn(doc), newWriter('page'))
     const turns = yield* turnsOf(yield* editorOf(doc, session.writer), session.holds)
-    const sent: Array<Transaction> = []
+    const send = vi.fn<Send>(() => true)
     yield* compile(
       session.project,
       {
@@ -41,7 +41,7 @@ test('a turn plays each move at once and writes the document once, its last valu
         auditions: session.auditions
       },
       {
-        send: (transaction) => sent.push(transaction) > 0,
+        send,
         storeSample: () => Effect.void,
         evictSample: () => true,
         running: Atom.make(true)
@@ -56,7 +56,7 @@ test('a turn plays each move at once and writes the document once, its last valu
     const volume = () => readProject(doc).value.tracks[0].strip.volume
     // The second node made: the track's fader, after its instrument.
     const node = NodeHandle(2)
-    const from = sent.length
+    const from = send.mock.calls.length
 
     const turn = turns.begin(HoldTarget.TrackStrip({ track, param: 'volume' }), 0.8)
     moves.forEach(turn.move)
@@ -65,7 +65,7 @@ test('a turn plays each move at once and writes the document once, its last valu
     turn.release()
     expect(writes.count).toBe(1)
     // The engine goes straight on from the hold, never back to the older value.
-    const commands = sent.slice(from).flatMap(({ commands = [] }): ReadonlyArray<Command> => commands)
+    const commands = send.mock.calls.slice(from).flatMap(([{ commands = [] }]): ReadonlyArray<Command> => commands)
     expect(commands).toEqual([...moves, 0.1].map((value) => setStripParam(node, 'volume', value)))
     expect(volume()).toBe(0.1)
     expect(registry.get(session.holds)).toEqual([])
@@ -134,7 +134,7 @@ test('a double click ends a turn of its control, and its value stays', () =>
   ))
 
 test('a turn whose write throws still lets go and ends its action, and the error is logged', () => {
-  const logged: Array<Logger.Options<unknown>> = []
+  const log = vi.fn<(options: Logger.Options<unknown>) => void>()
   return Effect.gen(function* () {
     const registry = yield* AtomRegistry.AtomRegistry
     const doc = new Y.Doc()
@@ -146,19 +146,17 @@ test('a turn whose write throws still lets go and ends its action, and the error
     const track = readProject(doc).value.tracks[0].id
     editor.setMute(track, true)
     // As storage closed under the page would.
-    doc.on('update', () => {
-      throw new Error('Storage closed')
-    })
+    doc.on('update', vi.fn().mockThrow(new Error('Storage closed')))
 
     const turn = turns.begin(HoldTarget.TrackStrip({ track, param: 'volume' }), 0.8)
     turn.move(0.6)
     expect(registry.get(editor.canUndo)).toBe(false)
     turn.release()
-    expect(logged.map(({ cause }) => Cause.pretty(cause)).join('\n')).toContain('Storage closed')
+    expect(log.mock.calls.map(([{ cause }]) => Cause.pretty(cause)).join('\n')).toContain('Storage closed')
     expect(registry.get(session.holds)).toEqual([])
     expect(registry.get(editor.canUndo)).toBe(true)
   }).pipe(
-    Effect.provide(Logger.layer([Logger.make((options) => void logged.push(options))])),
+    Effect.provide(Logger.layer([Logger.make(log)])),
     Effect.scoped,
     Effect.provideService(AtomRegistry.AtomRegistry, AtomRegistry.make(registryOptions)),
     Effect.runPromise

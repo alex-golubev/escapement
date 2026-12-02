@@ -3,7 +3,7 @@ import { createProject, Id, newId, newWriter } from '@escapement/model'
 import { Boolean, Data, Deferred, Duration, Effect, Fiber, Option, Scope } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { TestClock } from 'effect/testing'
-import { expect } from 'vitest'
+import { expect, vi } from 'vitest'
 import * as Y from 'yjs'
 import { inTimeOrNone, openInTimeOrNone, storageTimeout } from '../../src/services/in-time'
 import type { Saving } from '../../src/services/session'
@@ -42,13 +42,11 @@ it.effect(
   'what opens after the page gave up on it closes once it opens, as what opened in time closes with the page',
   () =>
     Effect.gen(function* () {
-      const closed: Array<string> = []
+      const shut = vi.fn<(name: string) => void>()
       // As IndexedDbDatabase's: its finalizer, added first, closes only a database that opened by then.
       const opened = (name: string, when: Effect.Effect<void>) => (scope: Scope.Scope) => {
         const database = { open: false }
-        const close = Effect.sync(() =>
-          Boolean.match(database.open, { onTrue: () => void closed.push(name), onFalse: () => {} })
-        )
+        const close = Effect.sync(() => Boolean.match(database.open, { onTrue: () => shut(name), onFalse: () => {} }))
         return Scope.addFinalizer(scope, close).pipe(
           Effect.andThen(when),
           Effect.andThen(
@@ -70,11 +68,12 @@ it.effect(
       // Apart from the page, which doesn't wait for what may never open.
       yield* Effect.yieldNow
       yield* Effect.yieldNow
-      expect(closed).toEqual(['in time'])
+      const closed = () => shut.mock.calls.map(([name]) => name)
+      expect(closed()).toEqual(['in time'])
       yield* Deferred.succeed(late, undefined)
       yield* Effect.yieldNow
       yield* Effect.yieldNow
-      expect(closed).toEqual(['in time', 'late'])
+      expect(closed()).toEqual(['in time', 'late'])
     })
 )
 

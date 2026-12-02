@@ -1,6 +1,6 @@
 import { Sha256 } from '@escapement/engine-description'
 import { Boolean, Deferred, Effect, Exit, Fiber, Match, Option, Scope } from 'effect'
-import { describe, expect, it } from '@effect/vitest'
+import { describe, expect, it, vi } from '@effect/vitest'
 import { BuildThreadError } from '../src/errors'
 import { answered } from '../src/ping'
 import type { FromBuildThread, Ping, Pong, SampleMessage, StoreSample } from '../src/protocol'
@@ -40,15 +40,13 @@ const buildThread = (answer?: (sound: StoreSample) => FromBuildThread) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       const { port1: page, port2: thread } = new MessageChannel()
-      const received: Array<SampleMessage> = []
+      const receive = vi.fn<(message: SampleMessage) => void>()
       thread.addEventListener('message', ({ data }: MessageEvent<SampleMessage | Ping>) =>
         Match.valueTags(data, {
           Ping: () => thread.postMessage(pong),
-          EvictSample: (evict) => {
-            received.push(evict)
-          },
+          EvictSample: receive,
           StoreSample: (sound) => {
-            received.push(sound)
+            receive(sound)
             Option.match(Option.fromUndefinedOr(answer), {
               onNone: () => {},
               onSome: (answering) => thread.postMessage(answering(sound))
@@ -61,7 +59,9 @@ const buildThread = (answer?: (sound: StoreSample) => FromBuildThread) =>
       // Answered after everything either end sent before: a channel keeps the order.
       const settled = answered(page)
       /** Once the build thread got `count` messages. */
-      const arrived = (count: number) => settled.pipe(Effect.repeat({ until: () => received.length >= count }))
+      const arrived = (count: number) =>
+        settled.pipe(Effect.repeat({ until: () => receive.mock.calls.length >= count }))
+      const received = () => receive.mock.calls.map(([message]) => message)
       return { page, thread, received, settled, arrived }
     }),
     ({ page, thread }) =>
@@ -83,7 +83,7 @@ const sent = (pcm: SamplePcm) =>
       const { page, received } = yield* buildThread(stored)
       const { store } = yield* sampleStore(page, Effect.never)
       yield* store(kick, Effect.succeed(pcm))
-      return received
+      return received()
     })
   )
 
@@ -163,9 +163,12 @@ describe('storing a sound from the page', { timeout: quick }, () => {
     Effect.gen(function* () {
       const { exit, received } = yield* Effect.scoped(
         Effect.gen(function* () {
-          const { page, received } = yield* buildThread(stored)
+          const { page, received, settled } = yield* buildThread(stored)
           const { store } = yield* sampleStore(page, Effect.never)
-          return { exit: yield* Effect.exit(store(kick, loaded(channels))), received }
+          const exit = yield* Effect.exit(store(kick, loaded(channels)))
+          // What it sent before it died has arrived.
+          yield* settled
+          return { exit, received: received() }
         })
       )
       expect(Exit.isFailure(exit) && Exit.hasDies(exit)).toBe(true)
@@ -222,7 +225,7 @@ describe('the sounds the engine has', { timeout: quick }, () => {
           const { load, runs } = counted(() => sound([Float32Array.of(0.5)]))
           yield* store(kick, load)
           yield* store(kick, load)
-          return { runs, received }
+          return { runs, received: received() }
         })
       )
       expect(runs.count).toBe(1)
@@ -244,7 +247,7 @@ describe('the sounds the engine has', { timeout: quick }, () => {
           const exits = yield* Effect.all([Effect.exit(store(kick, load)), Effect.exit(store(kick, load))], {
             concurrency: 'unbounded'
           })
-          return { runs, received, exits }
+          return { runs, received: received(), exits }
         })
       )
       expect(runs.count).toBe(1)
@@ -271,7 +274,7 @@ describe('the sounds the engine has', { timeout: quick }, () => {
           const failed = yield* Effect.exit(store(kick, first))
           const { load, runs } = counted(() => sound([Float32Array.of(0.5)]))
           yield* store(kick, load)
-          return { runs, received, failed }
+          return { runs, received: received(), failed }
         })
       )
       expect(Exit.isFailure(failed)).toBe(true)
@@ -315,7 +318,7 @@ describe('the sounds the engine has', { timeout: quick }, () => {
           yield* Fiber.interrupt(waiting)
           yield* Deferred.succeed(gate, undefined)
           yield* store(kick, second.load)
-          return { runs: [first.runs.count, second.runs.count], received }
+          return { runs: [first.runs.count, second.runs.count], received: received() }
         })
       )
       expect(runs).toEqual([1, 0])
@@ -354,7 +357,7 @@ describe('evicting a sound', { timeout: quick }, () => {
           yield* store(kick, load)
           const evicted = evict(kick)
           yield* store(kick, load)
-          return { evicted, runs, received }
+          return { evicted, runs, received: received() }
         })
       )
       expect(evicted).toBe(true)
@@ -375,7 +378,7 @@ describe('evicting a sound', { timeout: quick }, () => {
           const { evict } = yield* sampleStore(page, Effect.never)
           const evicted = evict(kick)
           yield* settled
-          return { evicted, received }
+          return { evicted, received: received() }
         })
       )
       expect(evicted).toBe(false)
@@ -403,7 +406,7 @@ describe('evicting a sound', { timeout: quick }, () => {
           const waited = yield* Fiber.await(storing)
           yield* settled
           // Read before the engine stops, which interrupts every load.
-          return { evicted, waited, loadInterrupted: interrupted.load, received }
+          return { evicted, waited, loadInterrupted: interrupted.load, received: received() }
         })
       )
       expect(evicted).toBe(true)
@@ -429,7 +432,7 @@ describe('evicting a sound', { timeout: quick }, () => {
           thread.postMessage({ _tag: 'SampleStored', id: 1 } satisfies FromBuildThread)
           yield* settled
           const stores = again.pollUnsafe()
-          return { waited, stores, received }
+          return { waited, stores, received: received() }
         })
       )
       expect(Exit.hasInterrupts(waited)).toBe(true)

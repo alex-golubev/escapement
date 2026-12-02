@@ -19,7 +19,7 @@ import {
   toggledSolo,
   trimClip
 } from '../src'
-import { by, newProject, projectOf, rawMap } from './project'
+import { by, newProject, projectOf, rawMap, told } from './project'
 
 const ids = (doc: ReturnType<typeof newProject>) => projectOf(doc).tracks.map(({ id }) => id)
 
@@ -66,20 +66,19 @@ describe('who is heard', () => {
     const [kick, snare, hat, clap] = ids(doc)
     const registry = AtomRegistry.make()
     const listening = Atom.make(newListening)
-    const told = Effect.runSync(
+    const values = Effect.runSync(
       followProject(doc).pipe(
         Effect.map((project) => {
-          const values: Array<ReadonlyArray<string>> = []
-          registry.subscribe(heardOf(project, listening), (heard) => values.push(heard), { immediate: true })
+          const heard = told(registry, heardOf(project, listening))
           setMute(doc, by, clap, true)
           registry.update(listening, (state) => toggledSolo(state, snare))
-          return values
+          return heard()
         }),
         Effect.scoped,
         Effect.provideService(AtomRegistry.AtomRegistry, registry)
       )
     )
-    expect(told).toEqual([[kick, snare, hat, clap], [kick, snare, hat], [snare]])
+    expect(values).toEqual([[kick, snare, hat, clap], [kick, snare, hat], [snare]])
   })
 })
 
@@ -98,17 +97,16 @@ describe('what plays', () => {
     const [first] = projectOf(doc).clips
     const registry = AtomRegistry.make()
     const place = (track: typeof kick, bar: number) => ({ track, tick: Tick(bar * barTicks) })
-    const told = Effect.runSync(
+    const seen = Effect.runSync(
       followProject(doc).pipe(
         Effect.map((project) => {
-          const values: Array<Played> = []
-          registry.subscribe(playedOf(project), (played) => values.push(played), { immediate: true })
+          const played = told(registry, playedOf(project))
           const fromItsSecondBar = Option.getOrThrow(addClip(doc, by, place(snare, 2)))
           addNote(doc, by, fromItsSecondBar, { tick: Tick(barTicks), key: MidiKey(60), length: 1 })
           trimClip(doc, by, fromItsSecondBar, { tick: Tick(3 * barTicks), length: barTicks, offset: barTicks })
           resizeClip(doc, by, first.id, 3 * barTicks)
           deleteTrack(doc, by, snare)
-          return { values, second: Option.getOrThrow(Option.fromUndefinedOr(values.at(-2))) }
+          return { values: played(), second: Option.getOrThrow(Option.fromUndefinedOr(played().at(-2))) }
         }),
         Effect.scoped,
         Effect.provideService(AtomRegistry.AtomRegistry, registry)
@@ -124,8 +122,8 @@ describe('what plays', () => {
       period: barTicks,
       offset: 0
     })
-    const second = told.second.clips.find(({ track }) => track === snare)
-    expect(told.values.map(inTime).at(-2)).toEqual({
+    const second = seen.second.clips.find(({ track }) => track === snare)
+    expect(seen.values.map(inTime).at(-2)).toEqual({
       clips: [
         firstPlayed(3 * barTicks),
         {
@@ -139,8 +137,8 @@ describe('what plays', () => {
       ],
       end: 4 * barTicks
     })
-    expect(told.values.map(inTime).at(0)).toEqual({ clips: [firstPlayed(barTicks)], end: barTicks })
-    expect(told.values.map(inTime).at(-1)).toEqual({ clips: [firstPlayed(3 * barTicks)], end: 3 * barTicks })
+    expect(seen.values.map(inTime).at(0)).toEqual({ clips: [firstPlayed(barTicks)], end: barTicks })
+    expect(seen.values.map(inTime).at(-1)).toEqual({ clips: [firstPlayed(3 * barTicks)], end: 3 * barTicks })
   })
 
   test("keeps a trimmed clip's rounds where they were as its pattern grows: from as far into its pattern", () => {
@@ -176,7 +174,7 @@ describe('what plays', () => {
     const doc = newProject()
     const [kick] = ids(doc)
     const registry = AtomRegistry.make()
-    const told = Effect.runSync(
+    const plays = Effect.runSync(
       followProject(doc).pipe(
         Effect.map((project) => {
           const played = playedOf(project)
@@ -187,6 +185,6 @@ describe('what plays', () => {
         Effect.provideService(AtomRegistry.AtomRegistry, registry)
       )
     )
-    expect(told).toEqual({ clips: [], end: barTicks })
+    expect(plays).toEqual({ clips: [], end: barTicks })
   })
 })

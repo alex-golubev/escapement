@@ -27,7 +27,7 @@ import { Digest } from 'effect/crypto'
 import { FetchHttpClient } from 'effect/http'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import { TestClock } from 'effect/testing'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { AudioOutput, type OutputContext } from '../../src/services/audio-output'
 import {
@@ -51,7 +51,8 @@ import { savedIn } from '../saved-in'
  */
 const sleepingContext = (wakes: boolean, running: boolean) => {
   const woken = Promise.withResolvers<void>()
-  const resumes = { count: 0 }
+  // Counted aside: a promise a mock returns is listened to, so a refusal the host leaves unhandled would go unseen.
+  const resumed = vi.fn()
   const context = Object.assign(new EventTarget(), {
     state: Boolean.match(running, {
       onTrue: (): AudioContextState => 'running',
@@ -62,7 +63,7 @@ const sleepingContext = (wakes: boolean, running: boolean) => {
     // Nothing comes out of it: no playhead.
     getOutputTimestamp: (): AudioTimestamp => ({}),
     resume: () => {
-      resumes.count++
+      resumed()
       return Boolean.match(wakes, {
         onTrue: () => woken.promise,
         onFalse: () => Promise.reject(new DOMException('The audio device could not start', 'InvalidStateError'))
@@ -79,7 +80,12 @@ const sleepingContext = (wakes: boolean, running: boolean) => {
     context.state = 'suspended'
     context.dispatchEvent(new Event('statechange'))
   }
-  return { context: context satisfies OutputContext, wake, interrupt, resumes: () => resumes.count }
+  return {
+    context: context satisfies OutputContext,
+    wake,
+    interrupt,
+    resumes: () => resumed.mock.calls.length
+  }
 }
 
 /** The one sound the project names. */
@@ -107,17 +113,17 @@ interface Hosting {
   readonly registry: AtomRegistry.AtomRegistry
   readonly wake: () => void
   /** In the order the host started them. */
-  readonly started: ReadonlyArray<Started>
+  readonly started: () => ReadonlyArray<Started>
   /** Every start the host tried, the ones that failed too. */
   readonly starts: () => number
   /** Times the page asked the context to resume. */
   readonly resumes: () => number
   /** What the page took along each time it left to reopen. */
-  readonly reopens: ReadonlyArray<Taken>
-  /** The page misses the audio thread's next answers, as when its main thread stalls or the computer sleeps. */
+  readonly reopens: () => ReadonlyArray<Taken>
+  /** The page misses `count` more of the audio thread's answers, as when its main thread stalls or the computer sleeps. */
   readonly missAnswers: (count: number) => void
   /** The load clock's threads: how many the host started, and how many run now. */
-  readonly clockThreads: { readonly started: number; readonly running: number }
+  readonly clockThreads: () => { readonly started: number; readonly running: number }
   /** Whether the page is in sight. */
   readonly seen: Atom.Writable<boolean>
   readonly interrupt: () => void
@@ -191,24 +197,20 @@ const hosted = (
     )
   )
   const { context, wake, interrupt, resumes } = sleepingContext(wakes, running)
-  const started: Array<Started> = []
-  const tried = { count: 0 }
-  const reopens: Array<Taken> = []
-  const page = { missed: 0 }
-  const clockThreads = { started: 0, running: 0 }
+  const start = vi.fn<(started: Started) => void>()
+  const tried = vi.fn()
+  const reopen = vi.fn<(kept: Taken) => void>()
+  /** Each audio ping of the page, which reaches the engine unless the test made it miss. */
+  const audioPing = vi.fn((ping: Effect.Effect<void>) => ping)
+  const clockStarted = vi.fn()
+  const clockEnded = vi.fn()
   const seen = Atom.make(true)
   const clocks: LoadClocks = {
     cores,
     thread: () =>
       Effect.acquireRelease(
-        Effect.sync(() => {
-          clockThreads.started++
-          clockThreads.running++
-        }),
-        () =>
-          Effect.sync(() => {
-            clockThreads.running--
-          })
+        Effect.sync(() => clockStarted()),
+        () => Effect.sync(() => clockEnded())
       ).pipe(
         Effect.andThen(
           Boolean.match(clockFails, {
@@ -224,28 +226,25 @@ const hosted = (
     context,
     startEngine: () =>
       Effect.gen(function* () {
-        tried.count++
+        yield* Effect.sync(() => tried())
         yield* Effect.when(
           Effect.failSync(() => new EngineStartError({ cause: new Error('No shared memory') })),
-          Effect.sync(() => !starts(tried.count))
+          Effect.sync(() => !starts(tried.mock.calls.length))
         )
         yield* Effect.when(
           Effect.never,
-          Effect.sync(() => startHangs(tried.count))
+          Effect.sync(() => startHangs(tried.mock.calls.length))
         )
         const engine = startEngine({ initial: {} })
         const held = yield* pageEngine(engine)
-        started.push({ engine, settle: held.settle, blocks: held.blocks, abandoned: held.abandoned })
+        start({ engine, settle: held.settle, blocks: held.blocks, abandoned: held.abandoned })
         return {
           ...held.engine,
           ping: (thread) =>
             Effect.suspend(() =>
-              Boolean.match(thread !== 'audio' || page.missed === 0, {
-                onTrue: () => held.engine.ping(thread),
-                onFalse: () => {
-                  page.missed--
-                  return Effect.never
-                }
+              Boolean.match(thread === 'audio', {
+                onTrue: () => audioPing(held.engine.ping(thread)),
+                onFalse: () => held.engine.ping(thread)
               })
             )
         }
@@ -270,7 +269,7 @@ const hosted = (
           taken: Option.fromNullishOr(taken),
           reopen: (kept) =>
             Boolean.match(keeps, {
-              onTrue: () => Effect.sync(() => void reopens.push(kept)),
+              onTrue: () => Effect.sync(() => reopen(kept)),
               onFalse: () =>
                 Effect.fail(new CannotReopen({ cause: new DOMException('Access is denied', 'SecurityError') }))
             }),
@@ -289,14 +288,16 @@ const hosted = (
       session: yield* ProjectSession,
       registry,
       wake,
-      started,
-      starts: () => tried.count,
+      started: () => start.mock.calls.map(([started]) => started),
+      starts: () => tried.mock.calls.length,
       resumes,
-      reopens,
-      missAnswers: (count) => {
-        page.missed = count
-      },
-      clockThreads,
+      reopens: () => reopen.mock.calls.map(([kept]) => kept),
+      missAnswers: (count) =>
+        Array.from({ length: count }, () => Effect.never).forEach((never) => audioPing.mockReturnValueOnce(never)),
+      clockThreads: () => ({
+        started: clockStarted.mock.calls.length,
+        running: clockStarted.mock.calls.length - clockEnded.mock.calls.length
+      }),
       seen,
       interrupt
     })
@@ -318,8 +319,8 @@ const loudest = (samples: Float32Array) => samples.reduce((loudest, sample) => M
 
 /** The newest engine the host started, once it is ready. */
 const ready = ({ host, registry, started }: Hosting, count: number) =>
-  until(() => started.length === count && registry.get(host.state)._tag === 'Ready').pipe(
-    Effect.map(() => started[count - 1])
+  until(() => started().length === count && registry.get(host.state)._tag === 'Ready').pipe(
+    Effect.map(() => started()[count - 1])
   )
 
 /** Plays the arrangement on the first engine, once it is ready. */
@@ -447,7 +448,7 @@ test("the DSP load is measured while it plays in sight, its clock's thread kept 
     Effect.gen(function* () {
       const { host, registry, clockThreads, seen } = hosting
       const first = yield* ready(hosting, 1)
-      expect([registry.get(host.measuring), clockThreads, bursting(first)]).toEqual([
+      expect([registry.get(host.measuring), clockThreads(), bursting(first)]).toEqual([
         'waiting',
         { started: 1, running: 1 },
         false
@@ -463,15 +464,15 @@ test("the DSP load is measured while it plays in sight, its clock's thread kept 
       hosting.wake()
       expect(registry.get(host.measuring)).toBe('on')
       yield* host.toggleMeasuring
-      yield* until(() => clockThreads.running === 0)
+      yield* until(() => clockThreads().running === 0)
       expect([registry.get(host.measuring), bursting(first)]).toEqual(['off', false])
       yield* host.toggleMeasuring
-      yield* until(() => clockThreads.running === 1)
-      expect([registry.get(host.measuring), clockThreads.started, bursting(first)]).toEqual(['on', 2, true])
+      yield* until(() => clockThreads().running === 1)
+      expect([registry.get(host.measuring), clockThreads().started, bursting(first)]).toEqual(['on', 2, true])
       // A new engine, a thread of its own; the old one's goes with it.
       yield* host.restart
       const second = yield* ready(hosting, 2)
-      yield* until(() => clockThreads.started === 3 && clockThreads.running === 1)
+      yield* until(() => clockThreads().started === 3 && clockThreads().running === 1)
       expect(bursting(second)).toBe(true)
     })
   ))
@@ -483,7 +484,7 @@ test("a load clock's thread that fails leaves the engine playing, the load unmea
         const { host, registry, clockThreads } = hosting
         const first = yield* playing(hosting)
         // Tried again as measuring changes, waiting and then on, and failing each time.
-        yield* until(() => clockThreads.started === 2 && clockThreads.running === 0)
+        yield* until(() => clockThreads().started === 2 && clockThreads().running === 0)
         expect([registry.get(host.state)._tag, registry.get(host.measuring), host.frame()?.dspLoad]).toEqual([
           'Ready',
           'on',
@@ -501,7 +502,7 @@ test('on 4 cores or fewer the DSP load is never measured, and switching it does 
         const { host, registry, clockThreads } = hosting
         yield* playing(hosting)
         yield* host.toggleMeasuring
-        expect([registry.get(host.measuring), clockThreads.started]).toEqual(['few-cores', 0])
+        expect([registry.get(host.measuring), clockThreads().started]).toEqual(['few-cores', 0])
       }),
     { cores: 4 }
   ))
@@ -734,7 +735,7 @@ test('on the third failure within a minute the watchdog gives up and the arrange
       // Gone again, and not coming back.
       expect(registry.get(host.restarts)).toMatchObject({ count: 2 })
       expect(registry.get(host.restarts).backInMs).toEqual(Option.none())
-      expect(hosting.started).toHaveLength(3)
+      expect(hosting.started()).toHaveLength(3)
 
       yield* host.restart
       const fourth = yield* ready(hosting, 4)
@@ -867,7 +868,7 @@ test('lost streams count with panics: the third failure within a minute gives up
       yield* until(() => registry.get(host.state)._tag === 'Failed')
       expect(seenState(registry.get(host.state))).toEqual({ _tag: 'Failed', error: streamLostError, gaveUp: 'often' })
       expect(registry.get(host.transport)).toBe('stopped')
-      expect(hosting.started).toHaveLength(3)
+      expect(hosting.started()).toHaveLength(3)
     })
   ))
 
@@ -915,7 +916,7 @@ test('a hang of the audio thread while playing: the page lets the thread go and 
       const resumes = hosting.resumes()
       yield* hangAudio(hosting)
       expect(first.abandoned()).toBe(true)
-      expect(reopens).toEqual([takenAfterHang([expect.any(Number)])])
+      expect(reopens()).toEqual([takenAfterHang([expect.any(Number)])])
       expect(seenState(registry.get(host.state))).toEqual({ _tag: 'Hung', error: audioHung })
       // Until the page is gone, nothing touches the context: Play doesn't wake it, Restart starts nothing on it.
       yield* host.togglePlay
@@ -940,7 +941,7 @@ test('on the third hang within a minute the page stays, stopped, and Restart doe
         first.blocks(10)
         yield* hangAudio(hosting)
         expect(first.abandoned()).toBe(true)
-        expect(reopens).toEqual([])
+        expect(reopens()).toEqual([])
         expect(registry.get(host.transport)).toBe('stopped')
         yield* host.restart
         yield* Effect.yieldNow
@@ -957,7 +958,7 @@ test('hangs more than a minute apart never add up to staying', () =>
         first.settle()
         first.blocks(10)
         yield* hangAudio(hosting)
-        expect(hosting.reopens).toEqual([{ ...takenAfterHang([expect.any(Number)]), restarts: 3 }])
+        expect(hosting.reopens()).toEqual([{ ...takenAfterHang([expect.any(Number)]), restarts: 3 }])
       }),
     { running: true, taken: takenAfterHang([-58_000, -57_500]) }
   ))
@@ -993,7 +994,7 @@ test('a hang of the build thread: the watchdog makes a new engine, which plays o
       yield* TestClock.adjust('6 seconds')
       playsFromTheStart(yield* ready(hosting, 2))
       expect(first.abandoned()).toBe(false)
-      expect(hosting.reopens).toEqual([])
+      expect(hosting.reopens()).toEqual([])
       expect(seenRestarts(registry.get(host.restarts))).toEqual({
         count: 1,
         last: reported('BuildThreadHung', 'The build thread stopped answering')
@@ -1011,12 +1012,12 @@ test('no hang without both: blocks that stand while the thread answers, or answe
       // The page's main thread stalls: answers come late, while blocks go on.
       hosting.missAnswers(100)
       yield* Effect.replicateEffect(
-        Effect.sync(() => hosting.started[0].blocks(10)).pipe(Effect.andThen(TestClock.adjust('1 second'))),
+        Effect.sync(() => hosting.started()[0].blocks(10)).pipe(Effect.andThen(TestClock.adjust('1 second'))),
         10,
         { discard: true }
       )
       expect(registry.get(host.state)._tag).toBe('Ready')
-      expect(reopens).toEqual([])
+      expect(reopens()).toEqual([])
     })
   ))
 
@@ -1028,7 +1029,7 @@ test('a computer that wakes from sleep, its answer missed once while blocks stan
       hosting.missAnswers(1)
       yield* TestClock.adjust('10 seconds')
       expect(hosting.registry.get(hosting.host.state)._tag).toBe('Ready')
-      expect(hosting.reopens).toEqual([])
+      expect(hosting.reopens()).toEqual([])
     })
   ))
 
@@ -1041,7 +1042,7 @@ test('Restart before the watchdog notices the audio thread hang does nothing, an
       const restarting = yield* Effect.forkChild(hosting.host.restart, { startImmediately: true })
       yield* TestClock.adjust('7 seconds')
       yield* Fiber.join(restarting)
-      yield* until(() => hosting.reopens.length === 1)
+      yield* until(() => hosting.reopens().length === 1)
       expect(first.abandoned()).toBe(true)
       expect(hosting.starts()).toBe(1)
     })
@@ -1075,8 +1076,8 @@ test("a silent audio thread on a context that sleeps isn't hung until the contex
       hosting.wake()
       yield* Fiber.join(pressed)
       yield* TestClock.adjust('7 seconds')
-      yield* until(() => reopens.length === 1)
-      expect(reopens[0]).toMatchObject({ playing: true })
+      yield* until(() => reopens().length === 1)
+      expect(reopens()[0]).toMatchObject({ playing: true })
     })
   ))
 

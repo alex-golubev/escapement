@@ -5,7 +5,7 @@ import { newId, newWriter, type Project, readProject, readProjectId, setTempo } 
 import { Effect, Fiber, Option } from 'effect'
 import { SecureRandom } from 'effect/crypto'
 import { TestClock } from 'effect/testing'
-import { afterEach, expect } from 'vitest'
+import { afterEach, expect, vi } from 'vitest'
 import { clearDocument } from 'y-indexeddb'
 import * as Y from 'yjs'
 import { makeProject, openProjectStorage, refusalOf } from '../../src/browser/project-store'
@@ -180,9 +180,7 @@ describe('project storage', () => {
   it.effect("a new project storage throws on isn't made", () =>
     Effect.gen(function* () {
       const name = yield* freshName
-      IDBObjectStore.prototype.add = () => {
-        throw new DOMException('', 'InvalidStateError')
-      }
+      vi.spyOn(IDBObjectStore.prototype, 'add').mockThrow(new DOMException('', 'InvalidStateError'))
       const making = yield* Effect.forkChild(Effect.flip(makeProject(name, by, id)), {
         startImmediately: true
       })
@@ -223,11 +221,11 @@ describe('project storage', () => {
           const here = yield* openProjectStorage(name, by, id)
           yield* Effect.promise(() => clearDocument(name))
           expect(yield* here.stopped).toBe('erased-elsewhere')
-          const changes: Array<Uint8Array> = []
-          here.doc.on('update', (update: Uint8Array) => changes.push(update))
+          const change = vi.fn<(update: Uint8Array) => void>()
+          here.doc.on('update', change)
           setTempo(here.doc, by, 150)
           setTempo(here.doc, by, 160)
-          return changes.length
+          return change.mock.calls.length
         })
       )
       expect(changes).toBe(2)

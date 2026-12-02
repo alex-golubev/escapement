@@ -1,6 +1,6 @@
 import { execPath } from 'node:process'
 import * as NodeServices from '@effect/platform-node/NodeServices'
-import { describe, expect, it, layer } from '@effect/vitest'
+import { describe, expect, it, layer, vi } from '@effect/vitest'
 import { Console, DateTime, Deferred, Effect, Fiber, FileSystem, Option, Ref, Schedule } from 'effect'
 import {
   exitCodeInTerminal,
@@ -235,11 +235,9 @@ describe('running a program in the terminal', () => {
 
 /** A console that keeps what is printed to stderr. */
 const errorConsole = () => {
-  const lines: string[] = []
-  const console_: Console.Console = Object.assign(Object.create(globalThis.console), {
-    error: (...args: ReadonlyArray<unknown>) => lines.push(args.join(' '))
-  })
-  return { lines, console: console_ }
+  const error = vi.fn<(...args: ReadonlyArray<unknown>) => void>()
+  const console_: Console.Console = Object.assign(Object.create(globalThis.console), { error })
+  return { lines: () => error.mock.calls.map((args) => args.join(' ')), console: console_ }
 }
 
 describe('reporting how a script ended', () => {
@@ -248,7 +246,7 @@ describe('reporting how a script ended', () => {
     Effect.gen(function* () {
       const { lines, console } = errorConsole()
       yield* main.pipe(Effect.tapCause(report), Effect.exit, Effect.provideService(Console.Console, console))
-      return lines
+      return lines()
     })
 
   const broken = Effect.fail(new ScriptError({ message: 'Writing x: broken' }))
