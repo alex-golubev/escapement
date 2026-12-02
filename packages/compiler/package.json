@@ -14,7 +14,7 @@
     "test:property": "PROPERTY_RUNS=1000 vitest run test/steps.test.ts"
   },
   "devDependencies": {
-    "@effect/vitest": "4.1.7",
+    "@effect/vitest": "4.2.0",
     "@types/node": "^26.6.11",
     "vitest": "^5.1.2",
     "yjs": "13.6.33"
@@ -23,6 +23,6 @@
     "@escapement/engine": "workspace:*",
     "@escapement/engine-description": "workspace:*",
     "@escapement/model": "workspace:*",
-    "effect": "4.1.7"
+    "effect": "4.2.0"
   }
 }
