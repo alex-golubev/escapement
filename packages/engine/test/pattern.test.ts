@@ -211,7 +211,9 @@ describe("the page's steps", () => {
 
   test('keep their beat through a rebuild while playing, with no refusal', () => {
     const engine = startEngine({ initial: {} })
-    drums.forEach(({ hash }, drum) => storeSound(engine, [new Float32Array(500).fill(0.1 * (drum + 1))], hash))
+    drums.forEach(({ hash }, drum) =>
+      storeSound(engine, [Float32Array.from({ length: 500 }, () => 0.1 * (drum + 1))], hash)
+    )
     const send = (change: { readonly graph: TestGraph; readonly transaction: object }) => {
       expect(engine.send(change.transaction)).toBe(true)
       return change.graph

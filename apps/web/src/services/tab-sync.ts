@@ -121,10 +121,13 @@ const join = Effect.fnUntraced(function* (
   const readOthers = () =>
     registry.set(
       heldElsewhere,
-      Array.from(awareness.getStates())
-        .filter(([client]) => client !== awareness.clientID)
-        .sort(([a], [b]) => a - b)
-        .reduce<Holds>((held, [, state]) => heldOver(held, readHolds(state.holds)), noHolds)
+      heldOver(
+        noHolds,
+        Array.from(awareness.getStates())
+          .filter(([client]) => client !== awareness.clientID)
+          .toSorted(([a], [b]) => a - b)
+          .flatMap(([, state]) => readHolds(state.holds))
+      )
     )
 
   const readers: Partial<
