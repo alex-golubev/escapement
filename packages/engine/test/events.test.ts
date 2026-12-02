@@ -1,4 +1,3 @@
-import { RingBuffer } from 'ringbuf.js'
 import { expect, it } from '@effect/vitest'
 import { DeviceEdit } from '../src/device-edits'
 import { decodeEvent, EngineEvent } from '../src/events'
@@ -15,6 +14,7 @@ import {
   toneEdits,
   wrongSize
 } from './harness'
+import { putBytes } from './shared-memory'
 
 // The engine writes the fixture; the page's decoder reads the same bytes.
 
@@ -38,7 +38,7 @@ const cases: ReadonlyArray<{ readonly report: (engine: TestEngine) => void; read
     event: editRejected(3, 'UnknownPlugin', 7)
   },
   {
-    report: (engine) => new RingBuffer(engine.commandRing, Uint8Array).push(new Uint8Array([0xfc, 0xff, 0xff, 0xff])),
+    report: (engine) => putBytes(engine.commandRing, new Uint8Array([0xfc, 0xff, 0xff, 0xff])),
     event: EngineEvent.CommandStreamLost({ epoch: 7 })
   }
 ]

@@ -1,8 +1,7 @@
 /// <reference types="vite/client" />
 import { defaultTempo, plugins, Sha256, ticksPerQuarter } from '@escapement/engine-description'
-import { Boolean, Cause, Deferred, Effect, Exit, Match, Option, Result } from 'effect'
+import { Boolean, Cause, Deferred, Effect, Exit, Iterable, Match, MutableList, Option, Result } from 'effect'
 import { Base64 } from 'effect/encoding'
-import { RingBuffer } from 'ringbuf.js'
 import { buildEngine } from '../src/build-thread/build-engine'
 import { sampleQueue } from '../src/build-thread/sample-queue'
 import { breakStream, createCommandRing, messageWriter } from '../src/command-ring'
@@ -22,6 +21,7 @@ import { type BuildThreadPort, sampleStore } from '../src/sample-store'
 import { CommandKind, SetParam } from '../src/schema/engine'
 import { lostStream } from '../src/lost-stream'
 import { createTelemetryBoard, telemetryReader } from '../src/telemetry'
+import { takeBytes } from './shared-memory'
 import { addFilter, addTone, emptyTestGraph } from './test-graph'
 import { startAudioThread } from '../src/threads'
 import {
@@ -103,6 +103,9 @@ interface Options {
   readonly maximumMemory?: number
 }
 
+const taken = <A>(list: MutableList.MutableList<A>): Option.Option<A> =>
+  Option.filter(Option.some(MutableList.take(list)), (value): value is A => value !== MutableList.Empty)
+
 /** The engine started the way the page starts it, with both threads' instances on this one. */
 export const startEngine = ({
   commandRing,
@@ -149,32 +152,29 @@ export const startEngine = ({
     return peak()
   }
   // The build thread's steps of storing sounds wait here for the test to run them, one task each.
-  const steps: Array<() => void> = []
-  const answers: Array<SampleAnswer> = []
+  const steps = MutableList.make<() => void>()
+  const answers = MutableList.make<SampleAnswer>()
   const queue = sampleQueue(
     samples,
-    (step) => {
-      steps.push(step)
-    },
-    (answer) => {
-      answers.push(answer)
-    }
+    (step) => MutableList.append(steps, step),
+    (answer) => MutableList.append(answers, answer)
   )
   /** Runs the next step of storing sounds; false if none waits. */
-  const step = () => {
-    const next = steps.shift()
-    next?.()
-    return next !== undefined
-  }
+  const step = () =>
+    Option.match(taken(steps), {
+      onNone: () => false,
+      onSome: (next) => {
+        next()
+        return true
+      }
+    })
   const readEvent = eventReader(rings.eventRing)
   const readEvents = (): ReadonlyArray<EngineEvent> =>
-    Option.match(Option.fromUndefinedOr(readEvent()), { onNone: () => [], onSome: (event) => [event, ...readEvents()] })
-  const eventRingEnd = new RingBuffer(rings.eventRing, Uint8Array)
-  const readEventBytes = () => {
-    const bytes = new Uint8Array(eventRingEnd.availableRead())
-    eventRingEnd.pop(bytes)
-    return bytes
-  }
+    Array.from(
+      Iterable.unfold(undefined, () =>
+        Option.map(Option.fromUndefinedOr(readEvent()), (event) => [event, undefined] as const)
+      )
+    )
   return {
     memory,
     buildThread,
@@ -186,7 +186,10 @@ export const startEngine = ({
     storeSample: (sound: StoreSample) => queue(sound),
     evictSample: (hash: Sha256) => queue({ _tag: 'EvictSample', hash }),
     step,
-    answers,
+    /** The build thread's answers the page hasn't taken yet. */
+    answers: () => MutableList.toArray(answers),
+    takeAnswer: () => taken(answers),
+    takeAnswers: () => MutableList.takeAll(answers),
     render,
     commandRing: rings.commandRing,
     eventRing: rings.eventRing,
@@ -198,7 +201,7 @@ export const startEngine = ({
     peak,
     settledPeak,
     readEvents,
-    readEventBytes,
+    readEventBytes: () => takeBytes(rings.eventRing),
     readTelemetry: telemetryReader(rings.telemetryBoard),
     /** The load clock the worklet times its blocks by: the test writes the time a thread would. */
     loadClock: rings.loadClock
@@ -227,7 +230,7 @@ export const storeSound = (engine: TestEngine, channels: ReadonlyArray<Float32Ar
   const sound: StoreSample = { _tag: 'StoreSample', id: 1, hash, sampleRate, channels }
   engine.storeSample(sound)
   runSteps(engine)
-  return Option.getOrThrowWith(Option.fromUndefinedOr(engine.answers.shift()), () => new Error('No answer'))
+  return Option.getOrThrowWith(engine.takeAnswer(), () => new Error('No answer'))
 }
 
 /** The left channel of `count` blocks. */
@@ -267,7 +270,7 @@ export const pageSounds = Effect.fnUntraced(function* (
   /** Runs the build thread's steps and hands the page their answers; whether anything moved. */
   const drain = () => {
     const stepped = runSteps(engine) > 0
-    const answers = engine.answers.splice(0)
+    const answers = engine.takeAnswers()
     answers.forEach((data) => listeners.forEach((listener) => listener(new MessageEvent('message', { data }))))
     return stepped || answers.length > 0
   }
@@ -304,20 +307,20 @@ const thread = (died: (message: string) => void) => {
       Boolean.match(state.alive, {
         onFalse: () => dead,
         onTrue: () =>
-          Result.match(Result.try(call), {
-            onSuccess: (result) => result,
-            onFailure: (error) =>
+          Result.try(call).pipe(
+            Result.orElse((error) =>
               Option.match(Option.liftPredicate(error, isTrap), {
-                onNone: () => {
-                  throw error
-                },
+                onNone: () => Result.fail(error),
                 onSome: (trap) => {
                   state.alive = false
                   died(`Uncaught ${trap.name}: ${trap.message}`)
-                  return dead
+                  return Result.succeed(dead)
                 }
               })
-          })
+            ),
+            // What isn't a trap is the test's own error: it goes on up.
+            Result.getOrThrow
+          )
       }),
     /** Before the instance gets to the loop: the test would loop with it. */
     hang: () => {
