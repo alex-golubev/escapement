@@ -121,7 +121,7 @@ describe('storing a sound', () => {
     engine.step()
     engine.step()
     const open = engine.settledPeak()
-    engine.send({ edits: filterEdits(200) })
+    engine.send({ edits: filterEdits({ cutoff: 200 }) })
     expect(engine.settledPeak()).toBeLessThan(open / 4)
     expect(engine.answers()).toEqual([])
     expect(runSteps(engine)).toBe(Math.ceil(channel.length / partLength) - 1 + 1)

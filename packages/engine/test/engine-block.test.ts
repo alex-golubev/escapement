@@ -48,7 +48,7 @@ test('a render quantum the engine was not built for is refused', () => {
 })
 
 test('the initial state is heard from the first block, with its values and the live edits behind it', () => {
-  const silent = [{ edits: toneEdits(0) }, { edits: toneEdits(), commands: [setVolume(0)] }]
+  const silent = [{ edits: toneEdits({ volume: 0 }) }, { edits: toneEdits(), commands: [setVolume(0)] }]
   silent.forEach((initial) => {
     const engine = startEngine({ initial })
     expect(engine.peak()).toBe(0)
@@ -57,7 +57,7 @@ test('the initial state is heard from the first block, with its values and the l
   // The output's connection rises, alike at any volume.
   const atDefault = startEngine().peak()
   expect(atDefault).toBeGreaterThan(0)
-  expect(startEngine({ initial: { edits: toneEdits(0.25) } }).peak() / atDefault).toBeCloseTo(0.5, 3)
+  expect(startEngine({ initial: { edits: toneEdits({ volume: 0.25 }) } }).peak() / atDefault).toBeCloseTo(0.5, 3)
 })
 
 /**
@@ -302,7 +302,7 @@ test('the audio thread never touches the heap, from its start on', () => {
     DeviceEdit.DestroyPattern({ pattern: PatternHandle(2) }),
     DeviceEdit.DestroyNode({ node: NodeHandle(40) }),
     DeviceEdit.Reset({ epoch: 2 }),
-    ...toneEdits(0.4),
+    ...toneEdits({ volume: 0.4 }),
     DeviceEdit.Disconnect({ from: tone, to: insert }),
     DeviceEdit.Disconnect({ from: tone, to: insert }),
     DeviceEdit.LetGoOfNotes({ node: tone }),

@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { defaultTempo, plugins, Sha256, ticksPerQuarter } from '@escapement/engine-description'
+import { defaultTempo, type ParamValues, plugins, Sha256, ticksPerQuarter } from '@escapement/engine-description'
 import { Boolean, Cause, Deferred, Effect, Exit, Iterable, Match, MutableList, Option, Result } from 'effect'
 import { Base64 } from 'effect/encoding'
 import { buildEngine } from '../src/build-thread/build-engine'
@@ -55,15 +55,18 @@ export const blocksOf = (frames: number) => Math.ceil(frames / blockFrames)
 export const fullVolumePeak = 0.2
 export const rampBlocks = 8
 
-const toneAdded = (volume?: number) => Option.getOrThrow(addTone(emptyTestGraph, { volume }))
+type ToneValues = ParamValues<typeof plugins.tone>
+type FilterValues = ParamValues<typeof plugins.filter>
 
-const filterAdded = (cutoff?: number) => Option.getOrThrow(addFilter(toneAdded().graph, { cutoff }))
+const toneAdded = (values: ToneValues = {}) => Option.getOrThrow(addTone(emptyTestGraph, values))
+
+const filterAdded = (values: FilterValues = {}) => Option.getOrThrow(addFilter(toneAdded().graph, values))
 
 /** A tone added to an empty graph: the tone into the insert, the insert on the output. */
-export const toneEdits = (volume?: number) => toneAdded(volume).transaction.edits ?? []
+export const toneEdits = (values: ToneValues = {}) => toneAdded(values).transaction.edits ?? []
 
 /** A filter added after that: between the insert and the output. */
-export const filterEdits = (cutoff?: number) => filterAdded(cutoff).transaction.edits ?? []
+export const filterEdits = (values: FilterValues = {}) => filterAdded(values).transaction.edits ?? []
 
 /** The handles the graph hands out, as the edits above make the nodes. */
 export const insert = Option.getOrThrow(Option.fromUndefinedOr(toneAdded().graph.insert))
@@ -127,7 +130,7 @@ export const startEngine = ({
     engine,
     builder,
     samples
-  } = buildEngine({ module, memory, sampleRate, initial: writeInitial(write, initial) })
+  } = buildEngine({ module, memory, sampleRate, ...writeInitial(write, initial) })
   const audioThread = startAudioThread(module, memory)
   const renderAt = createEngineBlock(audioThread, { module, memory, engine, ...rings })
   /** Renders the context's next block, as the worklet does. */

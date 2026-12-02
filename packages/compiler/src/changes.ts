@@ -258,6 +258,9 @@ export const rebuildTo = (built: Built, next: Picture): Change => {
     },
     next
   )
-  const { edits = [], commands } = change.transaction
-  return { ...change, transaction: { edits: [DeviceEdit.Reset({ epoch }), ...edits], commands } }
+  const { transaction } = change
+  return {
+    ...change,
+    transaction: { ...transaction, edits: [DeviceEdit.Reset({ epoch }), ...(transaction.edits ?? [])] }
+  }
 }
