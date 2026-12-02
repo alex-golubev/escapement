@@ -16,7 +16,7 @@
     "test": "pnpm build:wasm && vitest run"
   },
   "devDependencies": {
-    "@effect/vitest": "4.1.7",
+    "@effect/vitest": "4.2.0",
     "@escapement/tools": "workspace:*",
     "@types/audioworklet": "0.0.102",
     "@types/node": "^26.6.11",
@@ -26,7 +26,7 @@
   },
   "dependencies": {
     "@escapement/engine-description": "workspace:*",
-    "effect": "4.1.7",
+    "effect": "4.2.0",
     "flatbuffers": "25.9.23",
     "ringbuf.js": "0.4.0"
   }

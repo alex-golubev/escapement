@@ -18,7 +18,7 @@
   },
   "dependencies": {
     "@escapement/engine-description": "workspace:*",
-    "effect": "4.1.7",
+    "effect": "4.2.0",
     "fractional-indexing": "4.0.0",
     "yjs": "13.6.33"
   }
