@@ -3,7 +3,7 @@ import { describe, it } from '@effect/vitest'
 import { Id, newId } from '@escapement/model'
 import { DateTime, Duration, Effect, Fiber, Layer, Option } from 'effect'
 import { TestClock } from 'effect/testing'
-import { afterEach, expect } from 'vitest'
+import { afterEach, expect, vi } from 'vitest'
 import { openProjectList, projectListsLayer } from '../../src/browser/project-list'
 import { storageTimeout } from '../../src/services/in-time'
 import {
@@ -95,9 +95,7 @@ describe('the list of projects', () => {
   it.effect('a write the browser throws on is the list refusing it', () =>
     Effect.gen(function* () {
       const list = yield* freshList
-      IDBObjectStore.prototype.put = () => {
-        throw new DOMException('', 'InvalidStateError')
-      }
+      vi.spyOn(IDBObjectStore.prototype, 'put').mockThrow(new DOMException('', 'InvalidStateError'))
       expect(yield* Effect.flip(listed(list))).toBeInstanceOf(ListError)
     }).pipe(Effect.scoped)
   )

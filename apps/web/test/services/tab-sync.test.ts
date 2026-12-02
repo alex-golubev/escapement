@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { compile } from '@escapement/compiler'
-import { Command, noPlace, type Transaction } from '@escapement/engine'
+import { Command, noPlace, type Send } from '@escapement/engine'
 import { defaultTempo, plugins, Sha256, Tick } from '@escapement/engine-description'
 import {
   addClip,
@@ -74,9 +74,11 @@ const run = <A>(
     Effect.runPromise
   )
 
-/** What the test's pages log, in place of the console. */
-const logInto = (logged: Array<Logger.Options<unknown>>) =>
-  Logger.layer([Logger.make((options) => void logged.push(options))])
+/** What the test's pages log, in place of the console: `logged` has it so far. */
+const logs = () => {
+  const log = vi.fn<(options: Logger.Options<unknown>) => void>()
+  return { layer: Logger.layer([Logger.make(log)]), logged: () => log.mock.calls.map(([options]) => options) }
+}
 
 /** A channel name of the test's own, so the tabs of two tests never meet. */
 const freshName = Effect.flatMap(SecureRandom.SecureRandom, (random) => random.uuidV4())
@@ -124,9 +126,9 @@ const listening = (name: string, doc: Y.Doc) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       const channel = new BroadcastChannel(projectChannel(name, doc))
-      const messages: Array<Uint8Array> = []
-      channel.onmessage = ({ data }) => messages.push(data)
-      return { channel, messages }
+      const hear = vi.fn<(message: Uint8Array) => void>()
+      channel.onmessage = ({ data }) => hear(data)
+      return { channel, messages: () => hear.mock.calls.map(([message]) => message) }
     }),
     ({ channel }) => Effect.sync(() => channel.close())
   )
@@ -168,7 +170,7 @@ test('a change goes out once: what came from another tab is not sent on', () =>
       setTempo(here, by, 150)
       yield* until(() => tempoOf(there) === 150)
       yield* settled
-      expect(heard.messages).toHaveLength(1)
+      expect(heard.messages()).toHaveLength(1)
     })
   ))
 
@@ -197,7 +199,7 @@ test('Sync off takes a tab out: it neither sends nor gets; Sync on brings each w
   ))
 
 test('a bug in keeping in step is logged and takes the tab out, as Sync off does; Sync on brings it back', () => {
-  const logged: Array<Logger.Options<unknown>> = []
+  const { layer, logged } = logs()
   return run(
     Effect.gen(function* () {
       const registry = yield* AtomRegistry.AtomRegistry
@@ -208,18 +210,16 @@ test('a bug in keeping in step is logged and takes the tab out, as Sync off does
       yield* pageOf(name, there)
       yield* settled
       // The next change can't go out.
-      vi.spyOn(BroadcastChannel.prototype, 'postMessage').mockImplementationOnce(() => {
-        throw new Error('A bug')
-      })
+      vi.spyOn(BroadcastChannel.prototype, 'postMessage').mockThrowOnce(new Error('A bug'))
       setTempo(here, by, 150)
       yield* until(() => !registry.get(tabs.on))
-      expect(logged.map(({ message }) => message)).toEqual([['A bug took the page out of step with the other tabs']])
-      expect(Cause.pretty(logged[0].cause)).toContain('A bug')
+      expect(logged().map(({ message }) => message)).toEqual([['A bug took the page out of step with the other tabs']])
+      expect(Cause.pretty(logged()[0].cause)).toContain('A bug')
       yield* settled
       expect(tempoOf(there)).toBe(defaultTempo)
       yield* tabs.toggle
       yield* until(() => tempoOf(there) === 150)
-    }).pipe(Effect.provide(logInto(logged)))
+    }).pipe(Effect.provide(layer))
   )
 })
 
@@ -243,7 +243,7 @@ test('the same step switched on in two tabs apart is two notes once they merge, 
   ))
 
 test('a message that is not one, or is broken, is logged and left out, and the tabs stay in step', () => {
-  const logged: Array<Logger.Options<unknown>> = []
+  const { layer, logged } = logs()
   return run(
     Effect.gen(function* () {
       // An update Yjs can't read is logged by y-protocols, to the console.
@@ -260,11 +260,11 @@ test('a message that is not one, or is broken, is logged and left out, and the t
       stranger.postMessage(new Uint8Array([0, 2, 3, 1, 2, 3]))
       stranger.postMessage(new Uint8Array([presenceMessage, 3, 1, 2, 3]))
       // Each tab logs each.
-      yield* until(() => logged.length >= 6 && yjsErrors.mock.calls.length >= 2)
-      expect(logged.flatMap(({ message }) => message)).toEqual(Array(6).fill(expect.any(TabMessageBroken)))
+      yield* until(() => logged().length >= 6 && yjsErrors.mock.calls.length >= 2)
+      expect(logged().flatMap(({ message }) => message)).toEqual(Array(6).fill(expect.any(TabMessageBroken)))
       setTempo(here, by, 150)
       yield* until(() => tempoOf(there) === 150)
-    }).pipe(Effect.provide(logInto(logged)))
+    }).pipe(Effect.provide(layer))
   )
 })
 
@@ -317,7 +317,7 @@ test("a knob turned in one tab plays in another's engine as it turns, never goin
       const a = yield* pageOf(name, here)
       const b = yield* pageOf(name, there)
       const turns = yield* turnsOf(yield* editorOf(here, a.session.writer), a.session.holds)
-      const sent: Array<Transaction> = []
+      const send = vi.fn<Send>(() => true)
       yield* compile(
         b.session.project,
         {
@@ -328,7 +328,7 @@ test("a knob turned in one tab plays in another's engine as it turns, never goin
           auditions: b.session.auditions
         },
         {
-          send: (transaction) => sent.push(transaction) > 0,
+          send,
           storeSample: () => Effect.void,
           evictSample: () => true,
           running: Atom.make(true)
@@ -336,7 +336,9 @@ test("a knob turned in one tab plays in another's engine as it turns, never goin
         { load: () => Option.none(), show: () => Effect.void }
       )
       const volumes = () =>
-        sent.flatMap(({ commands = [] }) => commands.filter(Command.$is('SetStripParam')).map(({ value }) => value))
+        send.mock.calls.flatMap(([{ commands = [] }]) =>
+          commands.filter(Command.$is('SetStripParam')).map(({ value }) => value)
+        )
       const target = kickVolume(here)
       const shown = () => registry.get(b.session.held(kickVolume(there)))
       const moves = [0.7, 0.6, 0.5, 0.4, 0.3]
@@ -375,10 +377,11 @@ test('moves go out at most every interval, the latest each time; a control let g
       const posts = vi.spyOn(BroadcastChannel.prototype, 'postMessage')
       const told = () =>
         posts.mock.calls.filter(([message]) => message instanceof Uint8Array && message[0] === presenceMessage).length
-      const seen: Array<number | undefined> = []
+      const see = vi.fn<(held: number | undefined) => void>()
+      const seen = () => see.mock.calls.map(([held]) => held)
       yield* Effect.acquireRelease(
         Effect.sync(() =>
-          registry.subscribe(b.session.held(kickVolume(there)), (held) => seen.push(Option.getOrUndefined(held)), {
+          registry.subscribe(b.session.held(kickVolume(there)), (held) => see(Option.getOrUndefined(held)), {
             immediate: true
           })
         ),
@@ -392,7 +395,7 @@ test('moves go out at most every interval, the latest each time; a control let g
       hold(0.2)
       hold(0.3)
       expect(told()).toBe(1)
-      yield* until(() => seen.at(-1) === 0.3)
+      yield* until(() => seen().at(-1) === 0.3)
       expect(told()).toBe(2)
       // Let go before the move ahead of it is told: at once, and the move never.
       hold(0.4)
@@ -403,8 +406,8 @@ test('moves go out at most every interval, the latest each time; a control let g
       yield* until(() => registry.get(b.session.heldElsewhere).length === 0)
       yield* settled
       expect(told()).toBe(before + 1)
-      expect(seen).not.toContain(0.2)
-      expect(seen).not.toContain(0.45)
+      expect(seen()).not.toContain(0.2)
+      expect(seen()).not.toContain(0.45)
     })
   ))
 
@@ -523,7 +526,7 @@ test('a tab another tells gone says it is still here, and the others keep its ho
   ))
 
 test('presence that breaks off midway keeps the holds it told before, and the tabs play them', () => {
-  const logged: Array<Logger.Options<unknown>> = []
+  const { layer, logged } = logs()
   return run(
     Effect.gen(function* () {
       const registry = yield* AtomRegistry.AtomRegistry
@@ -534,8 +537,8 @@ test('presence that breaks off midway keeps the holds it told before, and the ta
       stranger.postMessage(presenceOf([[7, 1, { holds: [{ target: { _tag: 'Tempo' }, value: 140 }] }]], true))
       yield* until(() => registry.get(a.session.heldElsewhere).length === 1)
       expect(registry.get(a.session.held(HoldTarget.Tempo()))).toEqual(Option.some(140))
-      expect(logged.flatMap(({ message }) => message)).toEqual([expect.any(TabMessageBroken)])
-    }).pipe(Effect.provide(logInto(logged)))
+      expect(logged().flatMap(({ message }) => message)).toEqual([expect.any(TabMessageBroken)])
+    }).pipe(Effect.provide(layer))
   )
 })
 

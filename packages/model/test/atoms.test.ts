@@ -86,8 +86,8 @@ describe('the atoms of a project', () => {
         setTrackStrip(doc, by, tracks[0], 'volume', 0.1)
         setTrackStrip(doc, by, tracks[1], 'volume', 0.2)
       })
-      expect(values).toHaveLength(2)
-      expect(values[1]).toEqual([Option.some(0.1), Option.some(0.2), ...values[0].slice(2)])
+      expect(values()).toHaveLength(2)
+      expect(values()[1]).toEqual([Option.some(0.1), Option.some(0.2), ...values()[0].slice(2)])
       setTempo(doc, by, 90)
       expect(registry.get(atoms.tempo)).toBe(90)
       addNote(doc, by, clip.id, note(720))
@@ -105,12 +105,12 @@ describe('the atoms of a project', () => {
       setTrackStrip(doc, by, tracks[0], 'volume', 0.1)
       // Written again as it is.
       doc.transact(() => rawMap(doc, 'meta').set('bpm', 120))
-      expect(notes).toHaveLength(1)
-      expect(order).toHaveLength(1)
+      expect(notes()).toHaveLength(1)
+      expect(order()).toHaveLength(1)
       addNote(doc, by, clip.id, note(0))
-      expect(notes).toHaveLength(2)
-      expect(clips).toHaveLength(1)
-      expect(order).toHaveLength(1)
+      expect(notes()).toHaveLength(2)
+      expect(clips()).toHaveLength(1)
+      expect(order()).toHaveLength(1)
     })
   })
 
@@ -144,12 +144,12 @@ describe('the atoms of a project', () => {
       doc.transact(() =>
         doc.getMap('tracks').set(tracks[0], new Y.Map(Object.entries({ name: 'Tom', order: 'a0', deleted: false })))
       )
-      expect(names.map((track) => Option.map(track, ({ name }) => name))).toEqual([
+      expect(names().map((track) => Option.map(track, ({ name }) => name))).toEqual([
         Option.some('Kick'),
         Option.some('Tom')
       ])
       setMasterParam(doc, by, slot.id, 'cutoff', 500)
-      expect(masters.map(({ slots }) => slots.map((s) => s.name === 'filter' && s.params.cutoff))).toEqual([
+      expect(masters().map(({ slots }) => slots.map((s) => s.name === 'filter' && s.params.cutoff))).toEqual([
         [20000],
         [500]
       ])
@@ -176,7 +176,7 @@ describe('the atoms of a project', () => {
       doc.transact(() => rawMap(doc, 'tracks', tracks[2]).set('deleted', false))
       eraseClips(doc, by, [first.id])
       expect(clips()).toEqual([{ id: clip, track: tracks[2], tick: 3 * barTicks }])
-      expect(shown.map((one) => Option.map(one, ({ track, tick }) => ({ track, tick })))).toEqual([
+      expect(shown().map((one) => Option.map(one, ({ track, tick }) => ({ track, tick })))).toEqual([
         Option.some({ track: tracks[1], tick: 0 }),
         Option.some({ track: tracks[2], tick: 3 * barTicks }),
         Option.none(),
@@ -198,8 +198,8 @@ describe('the atoms of a project', () => {
       const notes = told(registry, atoms.notes(pattern))
       addNote(other, by, added, note(720))
       sync(doc, other)
-      const ticks = (one: (typeof notes)[number]) => one.map(({ tick }) => tick).toSorted((a, b) => a - b)
-      expect(notes.map(ticks)).toEqual([[240], [240, 720]])
+      const ticks = (one: ReturnType<typeof notes>[number]) => one.map(({ tick }) => tick).toSorted((a, b) => a - b)
+      expect(notes().map(ticks)).toEqual([[240], [240, 720]])
     })
   })
 
@@ -212,7 +212,7 @@ describe('the atoms of a project', () => {
       setMasterStrip(doc, by, 'pan', 0.25)
       setMasterStrip(other, by, 'volume', 0.5)
       sync(doc, other)
-      expect(masters.map(({ strip }) => strip)).toEqual([
+      expect(masters().map(({ strip }) => strip)).toEqual([
         { volume: 1, pan: 0 },
         { volume: 1, pan: 0.25 },
         { volume: 0.5, pan: 0.25 }
@@ -235,7 +235,7 @@ describe('the atoms of a project', () => {
     const { atoms, registry } = following(doc, (atoms, registry) => ({ atoms, registry }))
     const values = told(registry, atoms.tempo)
     setTempo(doc, by, 90)
-    expect(values).toEqual([120])
+    expect(values()).toEqual([120])
   })
 })
 
@@ -275,12 +275,11 @@ test('a batched state is seen changed by every way at once: what reads it twice 
   const once = Atom.make((get) => get(state))
   const twice = Atom.make((get) => 2 * get(state))
   const both = Atom.make((get) => [get(once), get(twice)] as const)
-  const seen: Array<readonly [number, number]> = []
-  registry.subscribe(both, (pair) => seen.push(pair), { immediate: true })
+  const seen = told(registry, both)
   registry.set(state, 2)
   registry.update(state, (n) => n + 1)
   expect(registry.get(state)).toBe(3)
-  expect(seen).toEqual([
+  expect(seen()).toEqual([
     [1, 2],
     [2, 4],
     [3, 6]

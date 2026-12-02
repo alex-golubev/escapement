@@ -35,9 +35,7 @@ test('the page leaves for the reopen page with what it takes along, and the reop
 })
 
 test("a page that can't leave keeps nothing for a reload to take as a reopening", () => {
-  vi.spyOn(location, 'replace').mockImplementation(() => {
-    throw new DOMException('Navigation is blocked', 'SecurityError')
-  })
+  vi.spyOn(location, 'replace').mockThrow(new DOMException('Navigation is blocked', 'SecurityError'))
   const page = opened()
   expect(Effect.runSync(Effect.exit(page.reopen(taken)))._tag).toBe('Failure')
   // It stays: leaving asks again.
@@ -55,11 +53,10 @@ test('what the tab keeps under the name, if not what the page took along, is not
 /** Runs the reopen page's script with the tab's storage; where it goes. */
 const wentBack = (href: string) => {
   const script = reopenHtml.match(/<script>([\s\S]*)<\/script>/)?.[1] ?? ''
-  const went: Array<string> = []
+  const replace = vi.fn<(to: string) => void>()
   const at = new URL(href)
-  const location = { href: at.href, origin: at.origin, replace: (to: string) => void went.push(to) }
-  new Function('location', script)(location)
-  return went
+  new Function('location', script)({ href: at.href, origin: at.origin, replace })
+  return replace.mock.calls.map(([to]) => to)
 }
 
 test('the reopen page goes straight back where the page said, only ever to its site', () => {

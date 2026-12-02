@@ -14,7 +14,7 @@ import {
   Tick
 } from '@escapement/engine-description'
 import { Option } from 'effect'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import {
   addClip,
@@ -327,13 +327,13 @@ test('notes two clients put apart into a clip new to both stay, each, as the map
 test('an edit into a map made anew is two transactions: the map, marked as no editor, then the edit, as its writer', () => {
   const doc = newProjectWithSynth()
   const synth = synthOf(doc)
-  const origins: Array<unknown> = []
-  const record = (transaction: Y.Transaction) => origins.push(transaction.origin)
+  const record = vi.fn<(transaction: Y.Transaction) => void>()
   rawMap(doc, 'tracks', synth.id, 'instrument').delete('params')
   doc.on('afterTransaction', record)
   expect(setTrackParam(doc, by, synth.id, 'osc1.shape', 1)).toBe(true)
   expect(setTrackParam(doc, by, synth.id, 'osc1.shape', 2)).toBe(true)
   doc.off('afterTransaction', record)
+  const origins = record.mock.calls.map(([transaction]) => transaction.origin)
   expect(origins).toHaveLength(3)
   expect(origins[0]).not.toBe(by)
   expect(origins.slice(1)).toEqual([by, by])
@@ -876,13 +876,13 @@ describe('a clip', () => {
 
   test('added has a pattern of its own, at the place, set up deleted and then brought in by its writer', () => {
     const { doc, tracks } = withTracks()
-    const written: Array<{ readonly origin: unknown; readonly deleted: unknown }> = []
+    const write = vi.fn<(written: { readonly origin: unknown; readonly deleted: unknown }) => void>()
     const record = ({ origin }: Y.Transaction) =>
-      written.push({ origin, deleted: Object.values(doc.getMap('clips').toJSON())[0]?.deleted })
+      write({ origin, deleted: Object.values(doc.getMap('clips').toJSON())[0]?.deleted })
     doc.on('afterTransaction', record)
     const added = Option.getOrThrow(addClip(doc, by, place(tracks[2], 2)))
     doc.off('afterTransaction', record)
-    expect(written.map(({ origin, deleted }) => ({ by: origin === by, deleted }))).toEqual([
+    expect(write.mock.calls.map(([{ origin, deleted }]) => ({ by: origin === by, deleted }))).toEqual([
       { by: false, deleted: true },
       { by: true, deleted: false }
     ])

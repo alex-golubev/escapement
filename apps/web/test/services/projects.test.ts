@@ -2,7 +2,7 @@ import { it } from '@effect/vitest'
 import { Id } from '@escapement/model'
 import { DateTime, Deferred, Effect, Fiber, Layer, Option, Queue, type Scope } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
-import { expect } from 'vitest'
+import { expect, vi } from 'vitest'
 import { registryOptions } from '../../src/app/core'
 import { Page } from '../../src/services/page'
 import { ListError, type ListedProject, type ProjectList, ProjectLists } from '../../src/services/project-list'
@@ -23,25 +23,25 @@ type Answer = Deferred.Deferred<ReadonlyArray<ListedProject>, ListError>
  * `writes`.
  */
 const answeredBy = (reads: Queue.Queue<Answer>, written: Effect.Effect<void>) => {
-  const writes: Array<string> = []
+  const write = vi.fn<(line: string) => void>()
   const list: ProjectList = {
     all: Effect.flatMap(Deferred.make<ReadonlyArray<ListedProject>, ListError>(), (answer: Answer) =>
       Effect.andThen(Queue.offer(reads, answer), Deferred.await(answer))
     ),
     find: () => Effect.succeedNone,
-    add: (project) => Effect.sync(() => void writes.push(`add ${project.id}`)),
+    add: (project) => Effect.sync(() => write(`add ${project.id}`)),
     change: (id, fields) =>
       Effect.andThen(
         written,
-        Effect.sync(() => void writes.push(`change ${id} ${JSON.stringify(fields)}`))
+        Effect.sync(() => write(`change ${id} ${JSON.stringify(fields)}`))
       ),
     remove: (id) =>
       Effect.andThen(
         written,
-        Effect.sync(() => void writes.push(`remove ${id}`))
+        Effect.sync(() => write(`remove ${id}`))
       )
   }
-  return { list, writes }
+  return { list, writes: () => write.mock.calls.map(([line]) => line) }
 }
 
 /** The screen's service on `list`, with a page of the test's own. */
@@ -130,11 +130,11 @@ it.effect('a name as it was, without the spaces around, writes nothing', () =>
     Effect.gen(function* () {
       const { projects, reads, writes } = yield* opened([kept])
       yield* projects.rename(kept.id, '  Untitled ')
-      expect(writes).toEqual([])
+      expect(writes()).toEqual([])
       const renaming = yield* Effect.forkChild(projects.rename(kept.id, ' Bassline'))
       yield* Deferred.succeed(yield* Queue.take(reads), [{ ...kept, name: 'Bassline' }])
       yield* Fiber.join(renaming)
-      expect(writes).toEqual([`change kept ${JSON.stringify({ name: 'Bassline' })}`])
+      expect(writes()).toEqual([`change kept ${JSON.stringify({ name: 'Bassline' })}`])
     })
   )
 )

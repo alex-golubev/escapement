@@ -1,6 +1,7 @@
 import { plugins, Sha256, Tick } from '@escapement/engine-description'
 import { Array, Boolean, Option } from 'effect'
 import type { Atom, AtomRegistry } from 'effect/reactivity'
+import { vi } from 'vitest'
 import * as Y from 'yjs'
 import { addClip, addTrack, createProject, type Id, newWriter, type Project, readProject, renameTrack } from '../src'
 import { notesName, projectMaps } from '../src/document'
@@ -136,9 +137,9 @@ export const sync = (a: Y.Doc, b: Y.Doc) => {
   Y.applyUpdate(a, Y.encodeStateAsUpdate(b, Y.encodeStateVector(a)))
 }
 
-/** Each value the atom tells its subscriber, from the one it has now. */
+/** Each value the atom has told its subscriber so far, from the one it had then. */
 export const told = <A>(registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<A>) => {
-  const values: Array<A> = []
-  registry.subscribe(atom, (value) => values.push(value), { immediate: true })
-  return values
+  const tell = vi.fn<(value: A) => void>()
+  registry.subscribe(atom, tell, { immediate: true })
+  return () => tell.mock.calls.map(([value]) => value)
 }
