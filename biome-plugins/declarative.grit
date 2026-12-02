@@ -81,8 +81,10 @@ or {
     $extends <: not contains or {
       `Data.TaggedError`,
       `Schema.TaggedError`,
-      `Context.Service`
+      `Context.Service`,
+      `Query.Service`,
+      `Command.Service`
     },
-    register_diagnostic(span=$class, message="Functions, not classes: a class only for an Effect error (Data.TaggedError, Schema.TaggedError) or service (Context.Service).", severity="error")
+    register_diagnostic(span=$class, message="Functions, not classes: a class only for an Effect error (Data.TaggedError, Schema.TaggedError), service (Context.Service), query (Query.Service) or command (Command.Service).", severity="error")
   }
 }

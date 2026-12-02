@@ -187,13 +187,13 @@ describe('the list of projects', () => {
         startImmediately: true
       })
       yield* TestClock.adjust(storageTimeout)
-      expect(yield* Fiber.join(opening)).toEqual(new ListUnavailable())
+      expect(yield* Fiber.join(opening)).toEqual(ListUnavailable.make({}))
     })
   )
 
   it.effect('a browser with no IndexedDB has no list: the project is unavailable, and marking it does nothing', () =>
     Effect.gen(function* () {
-      expect(yield* Effect.flip(openListed('any').pipe(inList(noIndexedDb)))).toEqual(new ListUnavailable())
+      expect(yield* Effect.flip(openListed('any').pipe(inList(noIndexedDb)))).toEqual(ListUnavailable.make({}))
       yield* markOpened({ id: Id('any'), name: newName, opened: DateTime.makeUnsafe(0) }).pipe(
         Effect.provide(projectListsLayer(noIndexedDb))
       )

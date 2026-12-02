@@ -195,6 +195,20 @@ body {
   height: 0.75rem;
 }
 
+/* A screen's own action: bright and raised, as the prototype's button in its top bar. */
+.btn--raised {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0 0.625rem 0 0.5rem;
+  background: var(--s-raise);
+  color: var(--t-hi);
+}
+
+.btn--raised:hover:not(:disabled) {
+  background: var(--s-hover);
+}
+
 /* What can't be undone, asked for once more. */
 .btn--alarm {
   border-color: var(--clip);
