@@ -4,7 +4,7 @@ import type * as Y from 'yjs'
 import { idsOf, notesPattern, projectMaps, type Stored } from './document'
 import { Id } from './id'
 import type { ArrangementClip, Clip, Master, Note, Track } from './project'
-import { ignore, inOrder, readClip, readMaster, readPatternNotes, readTempo, readTrack } from './read'
+import { inOrder, readClip, readMaster, readPatternNotes, readTempo, readTrack } from './read'
 import { patternEnd } from './time'
 
 /**
@@ -54,13 +54,13 @@ const keysOf = <F>(map: Stored<Record<string, F>>) => byContent(() => Array.sort
 export const followProject = Effect.fnUntraced(function* (doc: Y.Doc) {
   const registry = yield* AtomRegistry.AtomRegistry
   const maps = projectMaps(doc)
-  const tempo = byContent(() => readTempo(ignore, maps.meta))
+  const tempo = byContent(() => readTempo(maps.meta).value)
   const trackKeys = keysOf(maps.tracks)
-  const trackEntry = Atom.family((id: Id) => byContent(() => readTrack(ignore, maps.tracks, id)))
-  const notesEntry = Atom.family((id: Id) => byContent(() => readPatternNotes(doc, id)))
+  const trackEntry = Atom.family((id: Id) => byContent(() => readTrack(maps.tracks, id).value))
+  const notesEntry = Atom.family((id: Id) => byContent(() => readPatternNotes(doc, id).value))
   const clipKeys = keysOf(maps.clips)
-  const clipEntry = Atom.family((id: Id) => byContent(() => readClip(ignore, maps.clips, id)))
-  const master = byContent(() => readMaster(ignore, maps.master))
+  const clipEntry = Atom.family((id: Id) => byContent(() => readClip(maps.clips, id).value))
+  const master = byContent(() => readMaster(maps.master).value)
   const trackIds = byContent((get) =>
     inOrder(get(trackKeys).flatMap((id) => Option.toArray(get(trackEntry(id))))).map(({ id }) => id)
   )
