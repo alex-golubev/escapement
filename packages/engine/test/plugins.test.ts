@@ -41,7 +41,7 @@ test('a node takes the values it is given by ID; the rest stay at their defaults
       strip: defaultValues
     })
   )
-  expect(createNode(plugins.tone, node, { volume: undefined })).toEqual(
+  expect(createNode(plugins.tone, node)).toEqual(
     DeviceEdit.CreateNode({ node, plugin: 1, version: 1, params: [], samples: [], strip: defaultValues })
   )
   expect(setParam(plugins.tone, node, 'volume', 0.3)).toEqual(Command.SetParam({ node, param: 1, value: 0.3 }))

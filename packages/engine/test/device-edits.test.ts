@@ -55,7 +55,7 @@ test('live edits behind a batch wait for its parcel, then apply before the node 
   expect(engine.readEvents()).toEqual([])
   engine.builder.build(Option.getOrThrowWith(batchOf(written), () => new Error('The batch was not written')))
   // As if the tone had been made at that volume.
-  expect(engine.peak()).toBeCloseTo(startEngine({ initial: { edits: toneEdits(0.25) } }).peak(), 6)
+  expect(engine.peak()).toBeCloseTo(startEngine({ initial: { edits: toneEdits({ volume: 0.25 }) } }).peak(), 6)
 })
 
 test('a batch does not overtake live edits sent before it', () => {
@@ -189,20 +189,26 @@ const expectSmooth = (heard: ReadonlyArray<number>) => {
   expect(largestThump(heard)).toBeLessThan(fullVolumePeak / 2 / 20)
 }
 
-test.each([undefined, 200, 40])('a filter goes into a playing tone without a click, at cutoff %s', (cutoff) => {
-  const engine = startEngine()
-  const left = leftOf(engine)
-  left(rampBlocks)
-  const alone = left(3)
-  engine.send({ edits: filterEdits(cutoff) })
-  const heard = [...alone, ...left(16)]
-  expect(largestStep(heard)).toBeLessThanOrEqual(largestStep(alone) * 1.05)
-  expect(largestThump(heard)).toBeLessThan(fullVolumePeak / 2 / 20)
-})
+test.each([{}, { cutoff: 200 }, { cutoff: 40 }])(
+  'a filter goes into a playing tone without a click, at cutoff $cutoff',
+  (values) => {
+    const engine = startEngine()
+    const left = leftOf(engine)
+    left(rampBlocks)
+    const alone = left(3)
+    engine.send({ edits: filterEdits(values) })
+    const heard = [...alone, ...left(16)]
+    expect(largestStep(heard)).toBeLessThanOrEqual(largestStep(alone) * 1.05)
+    expect(largestThump(heard)).toBeLessThan(fullVolumePeak / 2 / 20)
+  }
+)
 
 /** The tone, through a filter at `cutoff` if there is one. */
 const toneThrough = (cutoff: number | undefined) => ({
-  edits: [...toneEdits(), ...Option.match(Option.fromUndefinedOr(cutoff), { onNone: () => [], onSome: filterEdits })]
+  edits: [
+    ...toneEdits(),
+    ...Option.match(Option.fromUndefinedOr(cutoff), { onNone: () => [], onSome: (cutoff) => filterEdits({ cutoff }) })
+  ]
 })
 
 /** A filter rings out on its own; the tone alone just stops. */

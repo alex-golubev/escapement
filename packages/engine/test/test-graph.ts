@@ -7,7 +7,7 @@ import {
   Tick,
   ticksPerQuarter
 } from '@escapement/engine-description'
-import { Boolean, Option } from 'effect'
+import { Boolean, Option, Struct } from 'effect'
 import { Command, LoopTicks, PageNote } from '../src/commands'
 import { DeviceEdit } from '../src/device-edits'
 import {
@@ -88,11 +88,11 @@ export interface TestGraph {
   readonly handles: HandleTable<NodeHandle>
   /** Made with the first node that goes into it; a reset takes it away. */
   readonly insert?: NodeHandle
-  readonly tone?: Made
-  readonly filter?: Made
-  readonly drums?: MadeDrums
+  readonly tone?: Made | undefined
+  readonly filter?: Made | undefined
+  readonly drums?: MadeDrums | undefined
   /** The last tone removed, for edits that must be refused. */
-  readonly removedTone?: NodeHandle
+  readonly removedTone?: NodeHandle | undefined
   readonly epoch: number
 }
 
@@ -123,22 +123,23 @@ const liveDrums = (graph: TestGraph) => liveOf(graph.drums)
 const onlyIf = <A>(present: boolean, items: () => ReadonlyArray<A>): ReadonlyArray<A> =>
   Boolean.match(present, { onTrue: items, onFalse: () => [] })
 
-/** Both together; none if neither is there. */
-const joined = <A>(first: ReadonlyArray<A> | undefined, next: ReadonlyArray<A> | undefined) =>
-  Boolean.match(first === undefined && next === undefined, {
-    onTrue: () => undefined,
-    onFalse: () => [...(first ?? []), ...(next ?? [])]
-  })
-
-/** `first`, then `next` made on the graph `first` leaves: one transaction, and every sound either stores or evicts. */
+/**
+ * `first`, then `next` made on the graph `first` leaves: one transaction, and every sound either stores or evicts. A list
+ * either of them has is both lists together; one neither has stays out.
+ */
 export const followedBy = (first: TestGraphChange, next: TestGraphChange): TestGraphChange => ({
+  ...Struct.evolve(Struct.pick({ ...first, ...next }, ['store', 'evict']), {
+    store: () => [...(first.store ?? []), ...(next.store ?? [])],
+    evict: () => [...(first.evict ?? []), ...(next.evict ?? [])]
+  }),
   graph: next.graph,
-  transaction: {
-    edits: joined(first.transaction.edits, next.transaction.edits),
-    commands: joined(first.transaction.commands, next.transaction.commands)
-  },
-  store: joined(first.store, next.store),
-  evict: joined(first.evict, next.evict)
+  transaction: Struct.evolve(
+    { ...first.transaction, ...next.transaction },
+    {
+      edits: () => [...(first.transaction.edits ?? []), ...(next.transaction.edits ?? [])],
+      commands: () => [...(first.transaction.commands ?? []), ...(next.transaction.commands ?? [])]
+    }
+  )
 })
 
 /** Each change made on the graph the one before leaves; one that doesn't apply there is left out. */
@@ -391,7 +392,7 @@ export const rebuildGraph = (graph: TestGraph, values: GraphValues): TestGraphCh
     ...onlyIf(graph.insert !== undefined, () => [insertAlone])
   ])
   // The reset keeps every sound stored, so the drums made again have none to store.
-  return { ...rebuilt, store: undefined }
+  return Struct.omit(rebuilt, ['store'])
 }
 
 /** To the last node of its kind made: refused once it is gone. */

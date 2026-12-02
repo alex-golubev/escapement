@@ -269,9 +269,17 @@ const page = (
         return diffed
       }),
       (diffed) =>
-        Effect.sync(() => {
-          options.diffed = diffed
-        })
+        Effect.sync(() =>
+          // Back as it was: the hook there before, or none.
+          Option.match(Option.fromUndefinedOr(diffed), {
+            onNone: () => {
+              delete options.diffed
+            },
+            onSome: (diffed) => {
+              options.diffed = diffed
+            }
+          })
+        )
     )
     const target = yield* Effect.acquireRelease(
       Effect.sync(() => {

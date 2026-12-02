@@ -1,7 +1,8 @@
+import { Struct } from 'effect'
 import type { MessageWriter } from './command-ring'
 import { Command, encodeCommand } from './commands'
 import { type DeviceEdit, encodeBatch } from './device-edits'
-import type { Batch } from './protocol'
+import type { Batch, BuildThreadStart } from './protocol'
 
 /** The marker is the writer's. */
 export type LiveCommand = Exclude<Command, { readonly _tag: 'AfterBatch' }>
@@ -48,9 +49,9 @@ export const transactionSender =
     return true
   }
 
-/** In the ring before the first block; its batch goes in the build thread's start. Throws if there's no room. */
-export const writeInitial = (write: TransactionWriter, initial: Transaction): Batch | undefined => {
+/** In the ring before the first block; its batch, if any, goes in the build thread's start. Throws if no room. */
+export const writeInitial = (write: TransactionWriter, initial: Transaction): Pick<BuildThreadStart, 'initial'> => {
   const written = write(initial)
   if (written === false) throw new RangeError('The initial state does not fit into the command ring')
-  return written.batch
+  return Struct.renameKeys(written, { batch: 'initial' })
 }

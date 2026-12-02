@@ -1,7 +1,7 @@
 import type { SoundLibrary, SoundStatus } from '@escapement/compiler'
 import { type SamplePcm, SampleUnavailable } from '@escapement/engine'
 import { Sha256 } from '@escapement/engine-description'
-import { Context, Data, Effect, Match, Option } from 'effect'
+import { Context, Data, Effect, Match, Option, Struct } from 'effect'
 import { Digest } from 'effect/crypto'
 import { HttpClient, HttpClientResponse } from 'effect/http'
 // Built in, so TypeScript knows its fields: a field renamed by `pnpm samples` breaks this page's build.
@@ -213,7 +213,7 @@ export const withStatus = (
     status,
     ...Match.value(status).pipe(
       Match.tag('Loading', () => ({ loads: line.loads + 1 })),
-      Match.tag('Storing', ({ decoded }) => ({ decoded: decoded ?? line.decoded })),
+      Match.tag('Storing', (storing) => Struct.pick(storing, ['decoded'])),
       Match.orElse(() => ({}))
     )
   }
