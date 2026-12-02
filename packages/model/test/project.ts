@@ -1,7 +1,7 @@
 import { plugins, Sha256, Tick } from '@escapement/engine-description'
-import { Array, Boolean, Option } from 'effect'
+import { Array, Option } from 'effect'
 import type { Atom, AtomRegistry } from 'effect/reactivity'
-import { vi } from 'vitest'
+import { expect, vi } from 'vitest'
 import * as Y from 'yjs'
 import { addClip, addTrack, createProject, type Id, newWriter, type Project, readProject, renameTrack } from '../src'
 import { notesName, projectMaps } from '../src/document'
@@ -18,12 +18,8 @@ export const by = newWriter('test')
 /** A new document holding a new project, as the page makes one: only the master. */
 export const emptyProject = () => {
   const doc = new Y.Doc()
-  return Boolean.match(createProject(doc, by), {
-    onTrue: () => doc,
-    onFalse: () => {
-      throw new Error('The document already holds a project')
-    }
-  })
+  expect(createProject(doc, by), 'The document already holds a project').toBe(true)
+  return doc
 }
 
 /** A track playing the sound with a sampler, named so; its ID. */

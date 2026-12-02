@@ -107,12 +107,10 @@ const together = (changes: ReadonlyArray<Change>): Change =>
 
 /** Never inside another transaction, which would take the setup as its own, and an undo of it with it. */
 const setUp = (doc: Y.Doc, act: () => void) =>
-  Boolean.match(doc._transaction !== null, {
-    onTrue: () => {
-      throw new Error('Setup is written in a transaction of its own')
-    },
-    onFalse: () => doc.transact(act, setup)
-  })
+  Option.getOrThrowWith(
+    Option.liftPredicate(doc, ({ _transaction }) => _transaction === null),
+    () => new Error('Setup is written in a transaction of its own')
+  ).transact(act, setup)
 
 /** The map the layout puts under `key`, set up anew and empty first if reading takes it as empty. */
 const mended = <F, K extends Key<F>>(doc: Y.Doc, parent: Stored<F>, key: K, empty: () => F[K] & Y.Map<unknown>) =>
