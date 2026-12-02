@@ -84,7 +84,7 @@ const keptScroll = (page: Page) =>
     }
     // The store of views the page opens, and the table Effect keeps its entries in.
     const db = await done(indexedDB.open('escapement-view'))
-    const key = `layout:${location.pathname.split('/').pop()}`
+    const key = `layout:${location.pathname.split('/').at(-1)}`
     const entry: { readonly value: string } | undefined = await done(
       db.transaction('entries', 'readonly').objectStore('entries').get(key)
     )
