@@ -1,4 +1,4 @@
-/* Column names, as the prototype's over its heads: Opened lines up with the dates, clear of ⋯. */
+/* Column names: Opened lines up with the dates, clear of ⋯. */
 .project-list__cols {
   display: flex;
   justify-content: space-between;

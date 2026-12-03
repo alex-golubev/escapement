@@ -191,7 +191,7 @@ body {
   height: 0.75rem;
 }
 
-/* A screen's own action: bright and raised, as the prototype's button in its top bar. */
+/* A screen's own action: bright and raised. */
 .btn--raised {
   display: inline-flex;
   align-items: center;
