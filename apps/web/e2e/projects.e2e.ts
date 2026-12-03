@@ -1,12 +1,11 @@
 import { expect } from '@playwright/test'
-import { reload, test } from './page'
+import { newProject, reload, test } from './page'
 
 test('a project is made, named and deleted from the list', async ({ page }) => {
   await page.goto('/')
   const empty = page.getByText('No projects in this browser yet.')
   await expect(empty).toBeVisible()
-  await page.getByRole('button', { name: 'New project', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Add a track', exact: true })).toBeVisible()
+  await newProject(page)
   await page.goBack()
 
   await page.getByRole('link', { name: /^Untitled/ }).focus()

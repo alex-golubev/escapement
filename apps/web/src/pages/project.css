@@ -1,0 +1,38 @@
+/* The whole window, edge to edge: one block, its rows parted by lines. */
+.project-page {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  /* As wide as the window, whatever is in it: a long line is cut short, not the page made wider. */
+  grid-template-columns: minmax(0, 1fr);
+  height: 100%;
+  background: var(--s-sunk);
+}
+
+/* What plays and how, along the top. */
+.transport {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.625rem 1rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--s-strip);
+  user-select: none;
+}
+
+/* The Arrangement over the panel, neither lower than its least. */
+.work {
+  --least: 7.5rem;
+
+  display: grid;
+  grid-template-rows: minmax(var(--least), 56fr) minmax(var(--least), 44fr);
+  min-height: 0;
+}
+
+.arrangement {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.panel {
+  border-top: 1px solid var(--line);
+}

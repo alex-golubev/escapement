@@ -3,16 +3,10 @@ packages:
   - packages/*
   - tools
 
-peerDependencyRules:
-  allowedVersions:
-    # The page's react is Preact: @preact/compat goes by React 18, and the hooks it runs work on it.
-    "@effect/atom-react>react": "18.3.2"
-
 # Effect 4.2.0, which brought effect/ui, was taken on its release day, before pnpm's day of waiting.
 # Drop these with the next update.
 minimumReleaseAgeExclude:
   - effect@4.2.0
-  - "@effect/atom-react@4.2.0"
   - "@effect/platform-browser@4.2.0"
   - "@effect/platform-node@4.2.0"
   - "@effect/platform-node-shared@4.2.0"
