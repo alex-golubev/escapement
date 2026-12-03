@@ -4,7 +4,8 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html, HtmlCommand } from 'effect/ui/html'
 import { AlertDialog, Menu } from 'effect/ui/kit'
-import { MoreIcon, PlusIcon } from '../components/icons'
+import { Ellipsis, Plus } from 'lucide'
+import { Icon } from '../components/icons'
 import { Panel, PanelAlarm, Stage } from '../components/panel'
 import { ListProjects } from '../queries/list-projects'
 import { projectHref } from '../services/address'
@@ -318,7 +319,7 @@ const Row = ProjectsDef.fragment((h, project: ListedProject, model: ProjectsMode
                   .attr('aria-label', 'More')
                   .on('keydown', renameKey(project))
               })
-              .children(MoreIcon(h))
+              .children(Icon(h, Ellipsis))
           ),
         menu.positioner(h.div.class('popup-menu-place')).children(
           menu.popup(h.div.class('popup-menu')).children(
@@ -437,7 +438,7 @@ export const ProjectsNoDeps = ProjectsDef.make({
             .class('btn btn--raised')
             .disabled(h.isRunning(NewProject) || unavailable(result))
             .on('click', ProjectsMessage.ClickedNewProject())
-            .children(PlusIcon(h), 'New project')
+            .children(Icon(h, Plus), 'New project')
         ]
       }).children(
         ...Option.match(AsyncResult.value(result), {
