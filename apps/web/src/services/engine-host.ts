@@ -143,7 +143,8 @@ export interface Frame {
 }
 
 /** Whether the DSP load is measured now, or why not: not playing or hidden, switched off, or 4 cores or fewer. */
-export type Measuring = 'on' | 'waiting' | 'off' | 'few-cores'
+export const Measuring = Schema.Literals(['on', 'waiting', 'off', 'few-cores'])
+export type Measuring = typeof Measuring.Type
 
 /** On this many cores or fewer, the clock's busy core would take one from the sound. */
 const fewCores = 4
