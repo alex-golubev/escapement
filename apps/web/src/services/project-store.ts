@@ -1,5 +1,5 @@
 import type { Id, Writer } from '@escapement/model'
-import { Context, Data, type Effect, type Scope } from 'effect'
+import { Context, Data, type Effect, Schema, type Scope } from 'effect'
 import type * as Y from 'yjs'
 
 /** Each project's storage is named from it, and so are the channels its tabs keep in step on. */
@@ -10,14 +10,16 @@ export const storageName = 'escapement-project'
  * lack of space or otherwise. What is saved is the project before the refused write, give or take changes already on
  * their way, which a reload may not show: they build on it.
  */
-export type Stopped = 'erased-elsewhere' | 'out-of-space' | 'refused'
+export const Stopped = Schema.Literals(['erased-elsewhere', 'out-of-space', 'refused'])
+export type Stopped = typeof Stopped.Type
 
 /**
  * What the page found as it opened the project: the project, saved; or storage that didn't load, or holds no project
  * with its ID, as erased, or never kept. Then the page's project is new and isn't saved: the storage keeps what it held,
  * and gains at most the empty change y-indexeddb writes as it opens.
  */
-export type Loaded = 'saved' | 'not-loaded' | 'missing'
+export const Loaded = Schema.Literals(['saved', 'not-loaded', 'missing'])
+export type Loaded = typeof Loaded.Type
 
 /** The project the page edits, kept in this browser. */
 export interface ProjectStorage {

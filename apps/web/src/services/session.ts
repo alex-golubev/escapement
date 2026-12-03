@@ -18,10 +18,10 @@ import {
   type ProjectAtoms,
   type Writer
 } from '@escapement/model'
-import { Context, Effect, Layer, type Option } from 'effect'
+import { Context, Effect, Layer, type Option, Schema } from 'effect'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import type * as Y from 'yjs'
-import { type Loaded, type ProjectStorage, ProjectStore, type Stopped } from './project-store'
+import { Loaded, type ProjectStorage, ProjectStore, Stopped } from './project-store'
 
 /** The project the page opened: its ID, and its name in the list. */
 export class OpenedProject extends Context.Service<OpenedProject, { readonly id: Id; readonly name: string }>()(
@@ -29,7 +29,8 @@ export class OpenedProject extends Context.Service<OpenedProject, { readonly id:
 ) {}
 
 /** How the saved project stands. */
-export type Saving = Loaded | Stopped
+export const Saving = Schema.Union([Loaded, Stopped])
+export type Saving = typeof Saving.Type
 
 /** The project the page edits, and how this client listens to it, as long as the page is open. */
 export interface ProjectSession {
