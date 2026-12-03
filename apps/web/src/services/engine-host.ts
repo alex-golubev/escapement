@@ -45,6 +45,7 @@ import {
   Option,
   Ref,
   Schedule,
+  Schema,
   Semaphore,
   Stream
 } from 'effect'
@@ -70,7 +71,8 @@ export type BenchmarkFailure =
   | Cause.TimeoutError
 
 /** Why the watchdog gave up: the module didn't load, the first engine didn't start, or engines failed too often. */
-export type GaveUp = 'load' | 'start' | 'often'
+export const GaveUp = Schema.Literals(['load', 'start', 'often'])
+export type GaveUp = typeof GaveUp.Type
 
 export type EngineState = Data.TaggedEnum<{
   /** After a failure, an engine in place of the one that failed; otherwise the first, or one a restart asked for. */
@@ -147,7 +149,8 @@ export type Measuring = 'on' | 'waiting' | 'off' | 'few-cores'
 const fewCores = 4
 
 /** Where Play stands: while the sound wakes, it waits for it. */
-export type Transport = 'stopped' | 'starting' | 'playing'
+export const Transport = Schema.Literals(['stopped', 'starting', 'playing'])
+export type Transport = typeof Transport.Type
 
 /**
  * The engine, from when the page opens to when it closes: built from the project at once, on an AudioContext that
