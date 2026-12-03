@@ -282,7 +282,7 @@
     },
     // A feature: its components and the commands they run.
     {
-      "includes": ["apps/web/src/projects/**"],
+      "includes": ["apps/web/src/projects/**", "apps/web/src/transport/**"],
       "linter": {
         "rules": {
           "style": {
