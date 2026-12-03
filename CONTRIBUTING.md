@@ -49,8 +49,7 @@ of it there, with the reason.
 - No data changed in place with `push`, `sort`, `splice`, `delete` or `++`: a new array or object instead. A test records
   the calls of its fake with `vi.fn`, and has it fail with `mockThrow`.
 - `biome-plugins/declarative.grit` flags each of these, `let`, `function` and a class of our own, in the `.ts` and `.js`
-  files, the page's `main.tsx` and the tests' `.tsx`, outside the files `biome.jsonc` leaves out; the interface's other
-  `.tsx` files aren't covered yet. Biome's own rules in `biome.jsonc` keep the rest: `const` for a name never set again,
+  files outside the files `biome.jsonc` leaves out. Biome's own rules in `biome.jsonc` keep the rest: `const` for a name never set again,
   no `var`, no assigning a parameter, no `.reduce` that spreads what it gathered.
 - What comes from outside the program comes through Effect: time from `Clock`, chance from `Random`, waits from
   `Effect.sleep`, logs from `Effect.log`, the network from `HttpClient`, settings from `Config`. No `async` functions,
@@ -58,16 +57,18 @@ of it there, with the reason.
 
 ### Layers
 
-- Imports go one way: `app → ui → services`, `browser → services`. `services/` is the page's logic: it knows neither
-  Preact nor the browser, and has them through its ports, which `browser/` makes.
-- In `ui/` they go down: `screens → views → parts → kit`. A view takes nothing from another view, nor a screen from
-  another screen; `kit/` knows nothing of the project.
+- Imports go one way: `app → pages → features → components and queries → services`, `browser → services`.
+  `services/` is the page's logic: it knows neither the interface nor the browser, and has them through its ports,
+  which `browser/` makes.
+- A feature is a folder of its own, such as `projects/`: its components and the commands they run. `components/` draws
+  what several features need, knowing none of them; `queries/` reads through services and draws nothing.
 
 ### The interface
 
-- Preact, with Effect Atom for what the page shows.
+- Effect's own `effect/ui`: a component has a model, the messages that change it, and commands for what it does
+  outside; its view is built in TypeScript, without JSX.
 - Sizes are in `rem`, which grows with the window; `px` only for a line 1px wide.
-- Files are named in kebab-case; a component calls its hooks at its top.
+- Files are named in kebab-case.
 - Every word on screen is in English.
 
 ### Rust

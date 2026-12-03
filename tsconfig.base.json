@@ -55,7 +55,6 @@
         // Unstable on purpose: what Effect has for the task, we take.
         "allowedUnstableApis": [
           "effect/reactivity",
-          "@effect/atom-react",
           "effect/http",
           "effect/crypto",
           "effect/persistence",
@@ -93,11 +92,10 @@
           },
           {
             // Tests also take Effect's test helpers and its generators of values.
-            "include": ["**/*.test.ts", "**/*.test.tsx"],
+            "include": ["**/*.test.ts"],
             "options": {
               "allowedUnstableApis": [
                 "effect/reactivity",
-                "@effect/atom-react",
                 "effect/http",
                 "effect/crypto",
                 "effect/persistence",

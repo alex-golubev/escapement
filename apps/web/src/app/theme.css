@@ -47,8 +47,6 @@ html {
 
   /* The grid: most gaps are fours of a 16px rem. */
   --u: 0.25rem;
-  /* A toggle's side, M and S's: what lines up with them reads it here. */
-  --toggle: 1.125rem;
   /* A button's height, and an icon's button's side. */
   --btn: 1.625rem;
 
@@ -57,8 +55,6 @@ html {
   --r-lg: 0.5rem;
 
   --font: "JetBrains Mono Variable", ui-monospace, Menlo, monospace;
-
-  --knob-d: 2.5rem;
 }
 
 * {
@@ -98,7 +94,7 @@ body {
   color: var(--t-lo);
 }
 
-:where(.btn, .toggle, .field, .knob, .param-text, .track-head__name, .strip__name, .device__on):focus-visible {
+:where(.btn, .field):focus-visible {
   outline: 0.125rem solid var(--focus);
   outline-offset: 0.125rem;
 }
@@ -221,44 +217,6 @@ body {
   background: var(--clip);
   color: var(--on-clip);
   filter: brightness(1.1);
-}
-
-/* ─── Toggle ─────────────────────────────────────────────────────────────── */
-
-/* One letter: M and S read without learning, and the row stays narrow. */
-.toggle {
-  width: var(--toggle);
-  height: var(--toggle);
-  flex: none;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--s-sunk);
-  color: var(--t-lo);
-  font-family: var(--font);
-  font-size: 0.625rem;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.toggle:hover:not(:disabled, [aria-pressed="true"], [aria-checked="true"]) {
-  color: var(--t-hi);
-}
-
-.toggle:active:not(:disabled) {
-  transform: translateY(1px);
-}
-
-/* Filled is on, or chosen. */
-.toggle:is([aria-pressed="true"], [aria-checked="true"]) {
-  border-color: var(--shared);
-  background: var(--shared);
-  color: var(--on-shared);
-}
-
-.toggle:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
 }
 
 /* ─── Number field ───────────────────────────────────────────────────────── */

@@ -13,7 +13,6 @@
   "javascript": {
     "formatter": {
       "quoteStyle": "single",
-      "jsxQuoteStyle": "single",
       "semicolons": "asNeeded",
       "trailingCommas": "none"
     }
@@ -93,7 +92,6 @@
                 "patterns": [
                   {
                     "group": [
-                      "**/ui/**",
                       "**/browser/**",
                       "**/app/**",
                       "**/pages/**",
@@ -103,18 +101,10 @@
                       "effect/ui",
                       "effect/ui/**"
                     ],
-                    "message": "Imports go one way: app → ui → services, browser → services. A service has the interface and the browser only through its ports."
+                    "message": "Imports go one way: app → pages → features → components and queries → services, browser → services. A service has the interface and the browser only through its ports."
                   },
                   {
                     "group": [
-                      "preact",
-                      "preact/**",
-                      "react",
-                      "react/**",
-                      "react-dom",
-                      "react-dom/**",
-                      "@effect/atom-react",
-                      "@effect/atom-react/**",
                       "@effect/platform-browser",
                       "@effect/platform-browser/**",
                       "y-indexeddb",
@@ -172,24 +162,15 @@
                 "patterns": [
                   {
                     "group": [
-                      "**/ui/**",
                       "**/app/**",
                       "**/pages/**",
                       "**/projects/**",
                       "**/components/**",
                       "**/queries/**",
                       "effect/ui",
-                      "effect/ui/**",
-                      "preact",
-                      "preact/**",
-                      "react",
-                      "react/**",
-                      "react-dom",
-                      "react-dom/**",
-                      "@effect/atom-react",
-                      "@effect/atom-react/**"
+                      "effect/ui/**"
                     ],
-                    "message": "Imports go one way: app → ui → services, browser → services. The browser's layers serve the services, not the interface."
+                    "message": "Imports go one way: app → pages → features → components and queries → services, browser → services. The browser's layers serve the services, not the interface."
                   }
                 ]
               }
@@ -198,10 +179,10 @@
         }
       }
     },
-    // ui/: Preact in layers, screens → views → parts → kit. Biome takes a rule's options whole from the last override
-    // that sets them, so each layer below repeats this ban of all of ui.
+    // The interface, on effect/ui: pages, a folder per feature, components, queries. Biome takes a rule's options whole
+    // from the last override that sets them, so each folder below repeats this ban.
     {
-      "includes": ["apps/web/src/ui/**"],
+      "includes": ["apps/web/src/**", "!apps/web/src/services/**", "!apps/web/src/browser/**", "!apps/web/src/app/**"],
       "linter": {
         "rules": {
           "style": {
@@ -218,202 +199,7 @@
                       "y-indexeddb",
                       "y-indexeddb/**"
                     ],
-                    "message": "Imports go one way: app → ui → services, browser → services. The interface reaches storage and the browser's channels only through services."
-                  }
-                ]
-              }
-            }
-          }
-        }
-      }
-    },
-    // kit/: knows nothing of the project.
-    {
-      "includes": ["apps/web/src/ui/kit/**"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedImports": {
-              "level": "error",
-              "options": {
-                "patterns": [
-                  {
-                    "group": [
-                      "**/browser/**",
-                      "**/app/**",
-                      "@effect/platform-browser",
-                      "@effect/platform-browser/**",
-                      "y-indexeddb",
-                      "y-indexeddb/**"
-                    ],
-                    "message": "Imports go one way: app → ui → services, browser → services. The interface reaches storage and the browser's channels only through services."
-                  },
-                  {
-                    "group": [
-                      "**/parts/**",
-                      "**/views/**",
-                      "**/screens/**",
-                      "**/services/**",
-                      "**/core-context",
-                      "@escapement/*",
-                      "@escapement/*/**"
-                    ],
-                    "message": "The kit knows nothing of the project: what knows it is a part, a view or a screen."
-                  }
-                ]
-              }
-            }
-          }
-        }
-      }
-    },
-    // parts/: know the project, and serve more than one view or screen.
-    {
-      "includes": ["apps/web/src/ui/parts/**"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedImports": {
-              "level": "error",
-              "options": {
-                "patterns": [
-                  {
-                    "group": [
-                      "**/browser/**",
-                      "**/app/**",
-                      "@effect/platform-browser",
-                      "@effect/platform-browser/**",
-                      "y-indexeddb",
-                      "y-indexeddb/**"
-                    ],
-                    "message": "Imports go one way: app → ui → services, browser → services. The interface reaches storage and the browser's channels only through services."
-                  },
-                  {
-                    "group": ["**/views/**", "**/screens/**"],
-                    "message": "Imports go down: screens → views → parts → kit."
-                  }
-                ]
-              }
-            }
-          }
-        }
-      }
-    },
-    // views/: a folder each, taking nothing from another, by a short path or a long one through views/; a negation ends
-    // only its own group, as in .gitignore.
-    {
-      "includes": ["apps/web/src/ui/views/**"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedImports": {
-              "level": "error",
-              "options": {
-                "patterns": [
-                  {
-                    "group": [
-                      "**/browser/**",
-                      "**/app/**",
-                      "@effect/platform-browser",
-                      "@effect/platform-browser/**",
-                      "y-indexeddb",
-                      "y-indexeddb/**"
-                    ],
-                    "message": "Imports go one way: app → ui → services, browser → services. The interface reaches storage and the browser's channels only through services."
-                  },
-                  {
-                    "group": ["**/screens/**"],
-                    "message": "Imports go down: screens → views → parts → kit."
-                  },
-                  {
-                    "group": ["**/views/**"],
-                    "message": "A view takes nothing from another: what two views need goes down to parts or kit."
-                  },
-                  {
-                    "group": ["../*/**", "!../../**"],
-                    "message": "A view takes nothing from another: what two views need goes down to parts or kit."
-                  }
-                ]
-              }
-            }
-          }
-        }
-      }
-    },
-    // screens/: a folder each, taking nothing from another.
-    {
-      "includes": ["apps/web/src/ui/screens/**"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedImports": {
-              "level": "error",
-              "options": {
-                "patterns": [
-                  {
-                    "group": [
-                      "**/browser/**",
-                      "**/app/**",
-                      "@effect/platform-browser",
-                      "@effect/platform-browser/**",
-                      "y-indexeddb",
-                      "y-indexeddb/**"
-                    ],
-                    "message": "Imports go one way: app → ui → services, browser → services. The interface reaches storage and the browser's channels only through services."
-                  },
-                  {
-                    "group": ["**/screens/**"],
-                    "message": "A screen takes nothing from another: what two screens need goes down to parts or kit."
-                  },
-                  {
-                    "group": ["../*/**", "!../../**"],
-                    "message": "A screen takes nothing from another: what two screens need goes down to parts or kit."
-                  }
-                ]
-              }
-            }
-          }
-        }
-      }
-    },
-    // The new interface, on effect/ui: pages, a folder per feature, components, queries. The old ui/ lives beside it
-    // until the shell; Biome takes a rule's options whole from the last override that sets them, so each folder below
-    // repeats this ban.
-    {
-      "includes": [
-        "apps/web/src/**",
-        "!apps/web/src/ui/**",
-        "!apps/web/src/services/**",
-        "!apps/web/src/browser/**",
-        "!apps/web/src/app/**"
-      ],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedImports": {
-              "level": "error",
-              "options": {
-                "patterns": [
-                  {
-                    "group": [
-                      "**/ui/**",
-                      "!effect/ui/**",
-                      "**/browser/**",
-                      "**/app/**",
-                      "preact",
-                      "preact/**",
-                      "react",
-                      "react/**",
-                      "react-dom",
-                      "react-dom/**",
-                      "@effect/atom-react",
-                      "@effect/atom-react/**",
-                      "@effect/platform-browser",
-                      "@effect/platform-browser/**",
-                      "y-indexeddb",
-                      "y-indexeddb/**"
-                    ],
-                    "message": "Imports go one way: app \u2192 pages \u2192 features \u2192 components and queries \u2192 services. The new interface has storage and the browser only through services, and nothing of the old one."
+                    "message": "Imports go one way: app \u2192 pages \u2192 features \u2192 components and queries \u2192 services. The interface has storage and the browser only through services."
                   }
                 ]
               }
@@ -434,24 +220,14 @@
                 "patterns": [
                   {
                     "group": [
-                      "**/ui/**",
-                      "!effect/ui/**",
                       "**/browser/**",
                       "**/app/**",
-                      "preact",
-                      "preact/**",
-                      "react",
-                      "react/**",
-                      "react-dom",
-                      "react-dom/**",
-                      "@effect/atom-react",
-                      "@effect/atom-react/**",
                       "@effect/platform-browser",
                       "@effect/platform-browser/**",
                       "y-indexeddb",
                       "y-indexeddb/**"
                     ],
-                    "message": "Imports go one way: app \u2192 pages \u2192 features \u2192 components and queries \u2192 services. The new interface has storage and the browser only through services, and nothing of the old one."
+                    "message": "Imports go one way: app \u2192 pages \u2192 features \u2192 components and queries \u2192 services. The interface has storage and the browser only through services."
                   },
                   {
                     "group": ["**/pages/**", "**/projects/**", "**/queries/**"],
@@ -476,24 +252,14 @@
                 "patterns": [
                   {
                     "group": [
-                      "**/ui/**",
-                      "!effect/ui/**",
                       "**/browser/**",
                       "**/app/**",
-                      "preact",
-                      "preact/**",
-                      "react",
-                      "react/**",
-                      "react-dom",
-                      "react-dom/**",
-                      "@effect/atom-react",
-                      "@effect/atom-react/**",
                       "@effect/platform-browser",
                       "@effect/platform-browser/**",
                       "y-indexeddb",
                       "y-indexeddb/**"
                     ],
-                    "message": "Imports go one way: app \u2192 pages \u2192 features \u2192 components and queries \u2192 services. The new interface has storage and the browser only through services, and nothing of the old one."
+                    "message": "Imports go one way: app \u2192 pages \u2192 features \u2192 components and queries \u2192 services. The interface has storage and the browser only through services."
                   },
                   {
                     "group": [
@@ -526,24 +292,14 @@
                 "patterns": [
                   {
                     "group": [
-                      "**/ui/**",
-                      "!effect/ui/**",
                       "**/browser/**",
                       "**/app/**",
-                      "preact",
-                      "preact/**",
-                      "react",
-                      "react/**",
-                      "react-dom",
-                      "react-dom/**",
-                      "@effect/atom-react",
-                      "@effect/atom-react/**",
                       "@effect/platform-browser",
                       "@effect/platform-browser/**",
                       "y-indexeddb",
                       "y-indexeddb/**"
                     ],
-                    "message": "Imports go one way: app \u2192 pages \u2192 features \u2192 components and queries \u2192 services. The new interface has storage and the browser only through services, and nothing of the old one."
+                    "message": "Imports go one way: app \u2192 pages \u2192 features \u2192 components and queries \u2192 services. The interface has storage and the browser only through services."
                   },
                   {
                     "group": ["**/pages/**"],
@@ -571,8 +327,6 @@
         "**/*.js",
         "**/*.mjs",
         "**/*.cjs",
-        "**/apps/web/src/app/main.tsx",
-        "**/test/**/*.tsx",
         // A declaration file tells what the platform has: its `declare let` and `declare class` aren't ours to change.
         "!**/*.d.ts",
         "!**/packages/engine/src/schema/**",
@@ -587,12 +341,8 @@
         "!**/packages/engine/src/telemetry.ts",
         "!**/packages/engine/src/threads.ts",
         "!**/packages/engine/src/transactions.ts",
-        "!**/apps/web/src/ui/parts/frames.ts",
         "!**/tools/src/sounds.ts",
-        "!**/packages/engine/test/shared-memory.ts",
-        // The old interface's tests, until the new interface comes with its own.
-        "!**/apps/web/test/page.test.tsx",
-        "!**/apps/web/e2e/page.ts"
+        "!**/packages/engine/test/shared-memory.ts"
       ]
     }
   ],

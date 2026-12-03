@@ -6,7 +6,6 @@ import { KeyValueStore } from 'effect/persistence'
 import { AtomRegistry } from 'effect/reactivity'
 import { expect, vi } from 'vitest'
 import * as Y from 'yjs'
-import { registryOptions } from '../../src/app/core'
 import { projectViewOf } from '../../src/services/project-view'
 import { centres, type Shown, type View, viewStoreOf } from '../../src/services/view-store'
 
@@ -39,7 +38,7 @@ const viewIn = (store: KeyValueStore.KeyValueStore, doc: Y.Doc) =>
   })
 
 const inRegistry = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.provideService(Effect.scoped(effect), AtomRegistry.AtomRegistry, AtomRegistry.make(registryOptions))
+  Effect.provideService(Effect.scoped(effect), AtomRegistry.AtomRegistry, AtomRegistry.make())
 
 const trackShown = (track: Id): Shown => ({ _tag: 'Track', track })
 

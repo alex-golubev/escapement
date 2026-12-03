@@ -27,7 +27,6 @@ import * as encoding from 'lib0/encoding'
 import { afterEach, expect, test, vi } from 'vitest'
 import { Awareness, encodeAwarenessUpdate } from 'y-protocols/awareness'
 import * as Y from 'yjs'
-import { registryOptions } from '../../src/app/core'
 import { tabChannelsLayer } from '../../src/browser/tab-channels'
 import { Page } from '../../src/services/page'
 import { sessionOf } from '../../src/services/session'
@@ -69,7 +68,7 @@ const run = <A>(
 ) =>
   program.pipe(
     Effect.scoped,
-    Effect.provideService(AtomRegistry.AtomRegistry, AtomRegistry.make(registryOptions)),
+    Effect.provideService(AtomRegistry.AtomRegistry, AtomRegistry.make()),
     Effect.provide(Layer.merge(SecureRandom.layerWebCrypto, tabChannelsLayer)),
     Effect.runPromise
   )

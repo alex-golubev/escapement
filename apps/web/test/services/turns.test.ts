@@ -6,7 +6,6 @@ import { Cause, Effect, Logger, Option } from 'effect'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import { expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
-import { registryOptions } from '../../src/app/core'
 import { sessionOf } from '../../src/services/session'
 import { turnsOf } from '../../src/services/turns'
 import { savedIn } from '../saved-in'
@@ -76,11 +75,7 @@ test('a turn plays each move at once and writes the document once, its last valu
     expect(writes.count).toBe(released + 1)
     expect(volume()).toBe(0.5)
     expect(registry.get(session.holds)).toEqual([])
-  }).pipe(
-    Effect.scoped,
-    Effect.provideService(AtomRegistry.AtomRegistry, AtomRegistry.make(registryOptions)),
-    Effect.runPromise
-  ))
+  }).pipe(Effect.scoped, Effect.provideService(AtomRegistry.AtomRegistry, AtomRegistry.make()), Effect.runPromise))
 
 test('a second turn of a control ends the first, which writes its last value, and keeps its own hold', () =>
   Effect.gen(function* () {
@@ -103,11 +98,7 @@ test('a second turn of a control ends the first, which writes its last value, an
     second.release()
     expect(volume()).toEqual(Option.some(0.4))
     expect(registry.get(session.holds)).toEqual([])
-  }).pipe(
-    Effect.scoped,
-    Effect.provideService(AtomRegistry.AtomRegistry, AtomRegistry.make(registryOptions)),
-    Effect.runPromise
-  ))
+  }).pipe(Effect.scoped, Effect.provideService(AtomRegistry.AtomRegistry, AtomRegistry.make()), Effect.runPromise))
 
 test('a double click ends a turn of its control, and its value stays', () =>
   Effect.gen(function* () {
@@ -127,11 +118,7 @@ test('a double click ends a turn of its control, and its value stays', () =>
     turn.move(0.4)
     turn.release()
     expect(volume()).toEqual(Option.some(0.5))
-  }).pipe(
-    Effect.scoped,
-    Effect.provideService(AtomRegistry.AtomRegistry, AtomRegistry.make(registryOptions)),
-    Effect.runPromise
-  ))
+  }).pipe(Effect.scoped, Effect.provideService(AtomRegistry.AtomRegistry, AtomRegistry.make()), Effect.runPromise))
 
 test('a turn whose write throws still lets go and ends its action, and the error is logged', () => {
   const log = vi.fn<(options: Logger.Options<unknown>) => void>()
@@ -158,7 +145,7 @@ test('a turn whose write throws still lets go and ends its action, and the error
   }).pipe(
     Effect.provide(Logger.layer([Logger.make(log)])),
     Effect.scoped,
-    Effect.provideService(AtomRegistry.AtomRegistry, AtomRegistry.make(registryOptions)),
+    Effect.provideService(AtomRegistry.AtomRegistry, AtomRegistry.make()),
     Effect.runPromise
   )
 })
