@@ -8,7 +8,7 @@
   padding: 14vh 1rem 2rem;
 }
 
-/* As the prototype's panels: a box standing on the page, its line on top. */
+/* A box standing on the page, its line on top. */
 .box {
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr) auto;
@@ -21,7 +21,7 @@
   overflow: hidden;
 }
 
-/* The prototype's panel line: NAME | WHAT, the actions at the right. */
+/* Its line: NAME | WHAT, the actions at the right. */
 .box__head {
   display: flex;
   align-items: center;
@@ -59,7 +59,7 @@
   color: var(--t-mid);
 }
 
-/* As the prototype's message under its form. Red is an alarm. */
+/* What went wrong, at the box's foot. Red is an alarm. */
 .box__alarm {
   display: flex;
   align-items: baseline;
