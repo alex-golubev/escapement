@@ -10,6 +10,9 @@ import { appBase } from '../services/address'
 import { DomainOps } from '../services/domain-ops'
 import { EngineHost, EngineState, GaveUp, Transport } from '../services/engine-host'
 import { ProjectSession, Saving } from '../services/session'
+import { Clock } from './clock'
+import { logged } from './logged'
+import { Meters } from './meters'
 import './transport.css'
 
 /** The engine as the transport tells it; why it failed is the log's to say. */
@@ -28,12 +31,6 @@ const soundOf = (state: EngineState): Sound =>
     Failed: ({ gaveUp }) => Sound.cases.Failed.make({ gaveUp }),
     Hung: () => Sound.cases.Hung.make({})
   })
-
-/**
- * What the core did for a press, its failure logged: Play on a sound that won't wake fails, and the strip stays, as
- * the page does.
- */
-const logged = (effect: Effect.Effect<void>) => effect.pipe(Effect.catchCause(Effect.logError))
 
 /** A transport button's press: the engine does it, or nothing while it isn't ready. */
 const Press = Schema.Literals(['toStart', 'play', 'stop'])
@@ -284,7 +281,10 @@ const Status = TransportDef.fragment((h, model: TransportModel) =>
 /** Every bar is as many quarter notes as the model's: read only, until a project has a time signature of its own. */
 const signature = `${barTicks / ticksPerQuarter}/4`
 
-/** The projects, the transport, undo and redo, the bar's length; on the right, what is wrong. */
+/**
+ * The projects, the transport, undo and redo, where it is heard, the bar's length; on the right, what is wrong, the
+ * load and the level.
+ */
 export const TransportBarNoDeps = TransportDef.make({
   init: () => ({
     sound: Sound.cases.Starting.make({ afterFailure: false }),
@@ -371,6 +371,7 @@ export const TransportBarNoDeps = TransportDef.make({
             clicked: TransportMessage.ClickedRedo()
           }).children(Icon(h, Redo2))
         ),
+      Clock(h, { key: 'clock' }),
       h.div
         .class('transport__metre')
         .children(
@@ -379,7 +380,8 @@ export const TransportBarNoDeps = TransportDef.make({
             .attr('data-hint', `${signature}: every bar, until time signatures come`)
             .children(signature)
         ),
-      Status(h, model)
+      Status(h, model),
+      Meters(h, { key: 'meters' })
     ),
   subscriptions: () => [
     coreAtom(
