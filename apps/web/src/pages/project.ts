@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 import { Component } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+import { Arrangement } from '../arrangement/arrangement'
 import { Frames } from '../components/frames'
 import { TransportBar } from '../transport/transport'
 import './project.css'
@@ -21,10 +22,7 @@ export const Project = Html.component({
           TransportBar(h, { key: 'transport' }),
           h.main
             .class('work')
-            .children(
-              h.section.class('arrangement').attr('aria-label', 'Arrangement'),
-              h.section.class('panel').attr('aria-label', 'Panel')
-            )
+            .children(Arrangement(h, { key: 'arrangement' }), h.section.class('panel').attr('aria-label', 'Panel'))
         )
   })
   .pipe(Component.provide(Frames.layer))

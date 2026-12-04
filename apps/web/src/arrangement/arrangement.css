@@ -1,0 +1,102 @@
+/*
+ * The heads on the left, the ruler along the top, the lanes under it; the playhead across the ruler and the lanes.
+ * `--beats`, a bar's, and `--bars`, the ruler's, come from the view.
+ */
+.arrangement {
+  /* On whole pixels, so the bars' lines stand where the playhead does. */
+  --heads-w: round(18rem, 1px);
+  --bar-w: round(4rem, 1px);
+  --ruler-h: 1.75rem;
+  /* A phrase's line, every fourth bar's: brighter than a bar's. */
+  --phrase-line: #3b4352;
+
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--heads-w) minmax(0, 1fr);
+  grid-template-rows: var(--ruler-h) minmax(0, 1fr);
+  min-height: 0;
+  overflow: hidden;
+  user-select: none;
+}
+
+/* Over the heads: what each line of a head says. */
+.arrangement__corner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0.75rem;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: var(--s-sunk);
+}
+
+.heads {
+  border-right: 1px solid var(--line);
+  background: color-mix(in srgb, var(--s-strip) 80%, var(--s-sunk));
+}
+
+.ruler {
+  display: flex;
+  border-bottom: 1px solid var(--line);
+  background: var(--s-sunk);
+  overflow: hidden;
+}
+
+.ruler__bar {
+  position: relative;
+  flex: none;
+  width: var(--bar-w);
+  padding-left: 0.5rem;
+  border-left: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
+  color: var(--t-lo);
+  font-size: 0.625rem;
+  line-height: var(--ruler-h);
+}
+
+/* A beat's mark, up from the ruler's foot. */
+.ruler__bar::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 0.25rem;
+  background: repeating-linear-gradient(
+    to right,
+    transparent 0 calc(var(--bar-w) / var(--beats) - 1px),
+    var(--line) 0 calc(var(--bar-w) / var(--beats))
+  );
+}
+
+/* No track on them yet: the bars' lines, as far as the ruler numbers them. */
+.lanes {
+  background-color: var(--s-well);
+  background-image:
+    repeating-linear-gradient(to right, var(--phrase-line) 0 1px, transparent 1px calc(var(--bar-w) * 4)),
+    repeating-linear-gradient(to right, var(--line-soft) 0 1px, transparent 1px var(--bar-w));
+  background-size: calc(var(--bars) * var(--bar-w)) 100%;
+  background-repeat: no-repeat;
+}
+
+/* `--at` is where the arrangement is heard, in bars: a light line there, on a whole pixel, its mark on the ruler. */
+.playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--heads-w);
+  width: 1px;
+  background: var(--playhead);
+  transform: translateX(round(calc(var(--at, 0) * var(--bar-w)), 1px));
+  pointer-events: none;
+}
+
+.playhead::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  border-top: 0.3125rem solid var(--t-hi);
+  border-right: 0.3125rem solid transparent;
+  border-left: 0.3125rem solid transparent;
+  transform: translateX(-50%);
+}

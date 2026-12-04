@@ -17,11 +17,6 @@
   min-height: 0;
 }
 
-.arrangement {
-  min-height: 0;
-  overflow: hidden;
-}
-
 .panel {
   border-top: 1px solid var(--line);
 }
