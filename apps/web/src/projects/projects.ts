@@ -6,7 +6,7 @@ import { Html, HtmlCommand } from 'effect/ui/html'
 import { AlertDialog, Menu } from 'effect/ui/kit'
 import { Ellipsis, Plus } from 'lucide'
 import { Icon } from '../components/icons'
-import { Panel, PanelAlarm, Stage } from '../components/panel'
+import { Box, BoxAlarm, Stage } from '../components/box'
 import { ListProjects } from '../queries/list-projects'
 import { projectHref } from '../services/address'
 import { type ListedProject, listedBy, listNew, ProjectLists } from '../services/project-list'
@@ -430,7 +430,7 @@ export const ProjectsNoDeps = ProjectsDef.make({
       Option.liftPredicate(listUnavailable, () => unavailable(result))
     ])
     return Stage(h).children(
-      Panel(h, {
+      Box(h, {
         title: 'Projects',
         what: 'In this browser',
         actions: [
@@ -455,7 +455,7 @@ export const ProjectsNoDeps = ProjectsDef.make({
             ]
           })
         }),
-        Option.getOrNull(Option.map(alarm, (text) => PanelAlarm(h).children(text)))
+        Option.getOrNull(Option.map(alarm, (text) => BoxAlarm(h).children(text)))
       ),
       DeleteDialog(h, model)
     )

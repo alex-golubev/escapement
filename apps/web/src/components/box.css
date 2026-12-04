@@ -1,4 +1,4 @@
-/* One row as tall as the page leaves it: a panel longer than that scrolls inside, its line on top staying. */
+/* One row as tall as the page leaves it: a box longer than that scrolls inside, its line on top staying. */
 .stage {
   display: grid;
   grid-template-rows: minmax(0, 1fr);
