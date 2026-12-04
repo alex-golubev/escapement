@@ -58,7 +58,8 @@ export const heldOver = (own: Holds, others: Holds): Holds =>
 
 const param = Schema.Literals(Object.values(plugins).flatMap(({ params }) => params.map(({ id }) => id)))
 const stripParam = Schema.Literals(strip.map(({ id }) => id))
-const heldTarget = Schema.TaggedUnion({
+/** A hold's target as data: as other clients send it, and as a command carries it. */
+export const heldTarget = Schema.TaggedUnion({
   TrackParam: { track: storedId, param },
   TrackStrip: { track: storedId, param: stripParam },
   SlotParam: { slot: storedId, param },

@@ -2,7 +2,18 @@ export { batchedState, byContent, followProject, type ProjectAtoms } from './ato
 export { Colour, firstColour, type NamedColour, trackColours } from './colour'
 export { type Editor, editorOf } from './editor'
 export { Id, newId, storedId } from './id'
-export { type Hold, type Holds, HoldTarget, heldOver, heldValue, holding, lettingGo, noHolds, readHolds } from './holds'
+export {
+  type Hold,
+  type Holds,
+  HoldTarget,
+  heldOver,
+  heldTarget,
+  heldValue,
+  holding,
+  lettingGo,
+  noHolds,
+  readHolds
+} from './holds'
 export {
   heardOf,
   heardTracks,
