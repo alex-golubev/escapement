@@ -91,16 +91,9 @@
               "options": {
                 "patterns": [
                   {
-                    "group": [
-                      "**/browser/**",
-                      "**/app/**",
-                      "**/pages/**",
-                      "**/projects/**",
-                      "**/components/**",
-                      "**/queries/**",
-                      "effect/ui",
-                      "effect/ui/**"
-                    ],
+                    // Out of services/, only to the samples' manifest: every folder of the interface and the browser is shut,
+                    // a new one too.
+                    "group": ["../**", "!**/samples/manifest.json", "effect/ui", "effect/ui/**"],
                     "message": "Imports go one way: app → pages → features → components and queries → services, browser → services. A service has the interface and the browser only through its ports."
                   },
                   {
@@ -161,15 +154,8 @@
               "options": {
                 "patterns": [
                   {
-                    "group": [
-                      "**/app/**",
-                      "**/pages/**",
-                      "**/projects/**",
-                      "**/components/**",
-                      "**/queries/**",
-                      "effect/ui",
-                      "effect/ui/**"
-                    ],
+                    // Out of browser/, only to services/: every folder of the interface is shut, a new one too.
+                    "group": ["../**", "!../services/**", "effect/ui", "effect/ui/**"],
                     "message": "Imports go one way: app → pages → features → components and queries → services, browser → services. The browser's layers serve the services, not the interface."
                   }
                 ]
@@ -230,7 +216,8 @@
                     "message": "Imports go one way: app \u2192 pages \u2192 features \u2192 components and queries \u2192 services. The interface has storage and the browser only through services."
                   },
                   {
-                    "group": ["**/pages/**", "**/projects/**", "**/transport/**", "**/queries/**"],
+                    // Out of components/, only to services/: a new feature is shut too.
+                    "group": ["../**", "!../services/**", "!../browser/**", "!../app/**"],
                     "message": "A component knows no feature, page or query: they give it what to draw."
                   }
                 ]
@@ -262,10 +249,10 @@
                     "message": "Imports go one way: app \u2192 pages \u2192 features \u2192 components and queries \u2192 services. The interface has storage and the browser only through services."
                   },
                   {
+                    // Out of queries/, only to services/: pages, every feature and components are shut, a new feature too.
                     "group": [
-                      "**/pages/**",
-                      "**/projects/**",
-                      "**/components/**",
+                      "../**",
+                      "!../services/**",
                       "effect/ui/html",
                       "effect/ui/html/**",
                       "effect/ui/kit",
@@ -280,9 +267,17 @@
         }
       }
     },
-    // A feature: its components and the commands they run.
+    // A feature, any folder of the interface not named above: its components and the commands they run.
     {
-      "includes": ["apps/web/src/projects/**", "apps/web/src/transport/**"],
+      "includes": [
+        "apps/web/src/*/**",
+        "!apps/web/src/app/**",
+        "!apps/web/src/browser/**",
+        "!apps/web/src/services/**",
+        "!apps/web/src/pages/**",
+        "!apps/web/src/components/**",
+        "!apps/web/src/queries/**"
+      ],
       "linter": {
         "rules": {
           "style": {
