@@ -343,15 +343,15 @@ test("a knob turned in one tab plays in another's engine as it turns, never goin
       const target = kickVolume(here)
       const shown = () => registry.get(b.session.held(kickVolume(there)))
       const moves = [0.7, 0.6, 0.5, 0.4, 0.3]
-      const turn = turns.begin(target, 0.8)
+      turns.begin(target, 0.8)
       yield* Effect.forEach(
         moves,
-        (value) => Effect.sync(() => turn.move(value)).pipe(Effect.andThen(Effect.sleep('15 millis'))),
+        (value) => Effect.sync(() => turns.move(target, value)).pipe(Effect.andThen(Effect.sleep('15 millis'))),
         { discard: true }
       )
       yield* until(() => Option.getOrUndefined(shown()) === 0.3)
       expect(volumes().at(-1)).toBe(0.3)
-      turn.release()
+      turns.release(target)
       yield* until(() => registry.get(b.session.heldElsewhere).length === 0)
       expect(shown()).toEqual(Option.none())
       yield* settled
