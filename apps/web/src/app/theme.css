@@ -42,7 +42,7 @@ html {
   /* What the pointer is over, lighter on whatever it stands on. */
   --over: color-mix(in srgb, var(--t-hi) 8%, transparent);
 
-  /* The playhead's line across a grid drawn on a canvas: light, no colour of its own. */
+  /* The playhead's line: light, no colour of its own. */
   --playhead: rgb(238 241 246 / 0.55);
 
   /* The grid: most gaps are fours of a 16px rem. */

@@ -1,7 +1,11 @@
 import type { DspLoad, Heard } from '@escapement/engine'
 import { defaultTempo } from '@escapement/engine-description'
-import { Option } from 'effect'
-import type { Frame } from '../src/services/engine-host'
+import { Effect, Layer, Option, Schedule } from 'effect'
+import { Atom, AtomRegistry } from 'effect/reactivity'
+import { TestAnimationFrames } from 'effect/ui/html/testing'
+import { vi } from 'vitest'
+import { type Draw, Frames, makeFrames } from '../src/components/frames'
+import { EngineState, type Frame, Measuring } from '../src/services/engine-host'
 
 /** What a test's frame shows; the rest as a new engine stands. */
 export interface Shown {
@@ -44,3 +48,43 @@ export const frameOf = ({ engine = 1, peaks, overs = [0, 0], heard, dspLoad }: S
 
 /** Heard at `tick`, at a new engine's tempo. */
 export const heardAt = (tick: number, playing = true): Heard => ({ tick, loop: 0, tempo: defaultTempo, playing })
+
+/** Waits, a millisecond at a time and two seconds at most, until `done`: the expectation after it says what wasn't. */
+export const until = (done: () => boolean) =>
+  Effect.sync(done).pipe(
+    Effect.repeat({ until: (met) => met, schedule: Schedule.spaced('1 millis') }),
+    Effect.timeout('2 seconds'),
+    Effect.ignore
+  )
+
+/**
+ * The page's frames as a test reads them to what it mounts: the engine ready and measuring, each draw counted.
+ * `show` reads `frame` on the next frame, `after` ms on.
+ */
+export const testFrames = () => {
+  const registry = AtomRegistry.make()
+  const state = Atom.make<EngineState>(EngineState.Ready()).pipe(Atom.keepAlive)
+  const measuring = Atom.make<Measuring>('on').pipe(Atom.keepAlive)
+  const host: { frame: Frame | undefined } = { frame: undefined }
+  const clock = TestAnimationFrames.make()
+  const drawing = vi.fn()
+  const layer = Layer.effect(
+    Frames,
+    Effect.map(makeFrames({ state, measuring, frame: () => host.frame }, registry, clock), (made) => ({
+      ...made,
+      draw: (draw: Draw) => Effect.andThen(Effect.sync(drawing), made.draw(draw))
+    }))
+  )
+  const show = (frame: Frame | undefined, after = 16) =>
+    Effect.sync(() => {
+      host.frame = frame
+      clock.fire(after)
+    })
+  return { registry, state, measuring, layer, show, drawing }
+}
+
+/** A new element on the page, gone at the end of the scope. */
+export const container = Effect.acquireRelease(
+  Effect.sync(() => document.body.appendChild(document.createElement('div'))),
+  (element) => Effect.sync(() => element.remove())
+)
