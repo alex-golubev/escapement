@@ -8,15 +8,17 @@
   background: var(--s-sunk);
 }
 
-/* The Arrangement over the panel, neither lower than its least. */
+/* The Arrangement over the panel, neither lower than its least: the panel gives up its room first. */
 .work {
   --least: 7.5rem;
 
-  display: grid;
-  grid-template-rows: minmax(var(--least), 56fr) minmax(var(--least), 44fr);
+  display: flex;
+  flex-direction: column;
   min-height: 0;
+  overflow: hidden;
 }
 
-.panel {
-  border-top: 1px solid var(--line);
+.work > .arrangement {
+  flex: 1 1 0;
+  min-height: var(--least);
 }

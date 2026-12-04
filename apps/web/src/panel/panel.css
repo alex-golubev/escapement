@@ -1,0 +1,100 @@
+/* How high the panel and the middle are at the least, as the room says: a length, so the border reads it in pixels. */
+@property --least {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0;
+}
+
+/*
+ * `--share`, from the view, is how high it is in percent of the room it has with the middle, kept to its least, on a
+ * whole pixel so its line is sharp. Folded, it is its line alone.
+ */
+.panel {
+  position: relative;
+  display: grid;
+  grid-template-rows: var(--panel-line) minmax(0, 1fr);
+  height: round(calc(var(--share) * 1%), 1px);
+  min-height: var(--least);
+  border-top: 1px solid var(--line);
+  background: var(--s-sunk);
+
+  /* How high its line is: all of it, folded. */
+  --panel-line: 2.25rem;
+}
+
+.panel[data-folded="true"] {
+  grid-template-rows: var(--panel-line);
+  height: auto;
+  min-height: 0;
+}
+
+/* What it shows, and at the end the arrow folding it. */
+.panel__line {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0 0.875rem;
+  border-bottom: 1px solid var(--line);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.panel[data-folded="true"] .panel__line {
+  border-bottom-color: transparent;
+}
+
+.panel__what {
+  color: var(--t-lo);
+}
+
+.panel__fold {
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-left: auto;
+  border-color: transparent;
+  background: none;
+}
+
+.panel[data-folded="true"] .panel__fold svg {
+  transform: rotate(180deg);
+}
+
+.panel__none {
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--t-lo);
+  font-size: 0.6875rem;
+}
+
+/* The top edge to drag: a band over it, the line lit while pointed at, held or focused. */
+.border {
+  position: absolute;
+  z-index: 3;
+  top: -0.3125rem;
+  right: 0;
+  left: 0;
+  display: grid;
+  align-items: center;
+  height: 0.625rem;
+  cursor: row-resize;
+  outline: none;
+  touch-action: none;
+}
+
+.border::after {
+  content: "";
+  height: 0.125rem;
+}
+
+.border:hover::after {
+  background: var(--line);
+}
+
+.border[data-held="true"]::after {
+  background: var(--t-lo);
+}
+
+.border:focus-visible::after {
+  background: var(--focus);
+}
