@@ -3,6 +3,7 @@ import { Component } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Arrangement } from '../arrangement/arrangement'
 import { Frames } from '../components/frames'
+import { Panel } from '../panel/panel'
 import { TransportBar } from '../transport/transport'
 import './project.css'
 
@@ -20,9 +21,7 @@ export const Project = Html.component({
         .class('project-page')
         .children(
           TransportBar(h, { key: 'transport' }),
-          h.main
-            .class('work')
-            .children(Arrangement(h, { key: 'arrangement' }), h.section.class('panel').attr('aria-label', 'Panel'))
+          h.main.class('work').children(Arrangement(h, { key: 'arrangement' }), Panel(h, { key: 'panel' }))
         )
   })
   .pipe(Component.provide(Frames.layer))

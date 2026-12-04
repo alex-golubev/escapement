@@ -35,9 +35,7 @@ export interface ProjectView {
   readonly open: (clip: Id) => void
   /** How high the panel is, as the page lays it out. */
   readonly panel: Atom.Atom<PanelHeight>
-  /** The panel folded to its title, or unfolded to the share it had. */
-  readonly fold: (folded: boolean) => void
-  /** The panel as its border left it: as high as `share`, or folded, keeping the share it had to unfold to. */
+  /** The panel as high as `share`, or folded, keeping the share it had to unfold to. */
   readonly resized: (share: number, folded: boolean) => void
   /** How far the Arrangement is scrolled, in tracks and bars: kept as the middle shows another, written once it stands. */
   readonly arrangementScroll: { readonly down: Atom.Writable<number>; readonly across: Atom.Writable<number> }
@@ -126,7 +124,6 @@ export const projectViewOf = Effect.fnUntraced(function* (
     show: (id) => showing({ _tag: 'Track', track: id }),
     open: (id) => showing({ _tag: 'Notes', clip: id }),
     panel: byContent((get) => get(state).panel).pipe(Atom.keepAlive),
-    fold: (folded) => placing((panel) => ({ ...panel, folded })),
     resized: (share, folded) =>
       placing((panel) =>
         Boolean.match(folded, { onTrue: () => ({ ...panel, folded }), onFalse: () => ({ share, folded }) })

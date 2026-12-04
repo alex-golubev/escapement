@@ -156,28 +156,25 @@ it.effect('a change to what is already shown writes nothing; a saved middle this
   }).pipe(inRegistry)
 )
 
-it.effect(
-  'the panel folds and unfolds to the share it had; folded by its border, it keeps it; a choice unfolds it',
-  () =>
-    Effect.gen(function* () {
-      const { doc, lead, clip } = twoTracks()
-      const { view } = yield* viewIn(yield* memory, doc)
-      const registry = yield* AtomRegistry.AtomRegistry
-      const panel = () => registry.get(view.panel)
-      expect(panel()).toEqual({ share: 44, folded: false })
-      view.resized(62.5, false)
-      view.fold(true)
-      expect(panel()).toEqual({ share: 62.5, folded: true })
-      view.fold(false)
-      expect(panel()).toEqual({ share: 62.5, folded: false })
-      view.resized(4, true)
-      expect(panel()).toEqual({ share: 62.5, folded: true })
-      view.show(lead)
-      expect(panel()).toEqual({ share: 62.5, folded: false })
-      view.fold(true)
-      view.open(clip)
-      expect(panel()).toEqual({ share: 62.5, folded: false })
-    }).pipe(inRegistry)
+it.effect('the panel folds keeping the share it had, and unfolds to the share given; a choice unfolds it', () =>
+  Effect.gen(function* () {
+    const { doc, lead, clip } = twoTracks()
+    const { view } = yield* viewIn(yield* memory, doc)
+    const registry = yield* AtomRegistry.AtomRegistry
+    const panel = () => registry.get(view.panel)
+    expect(panel()).toEqual({ share: 44, folded: false })
+    view.resized(62.5, false)
+    view.resized(4, true)
+    expect(panel()).toEqual({ share: 62.5, folded: true })
+    view.resized(62.5, false)
+    expect(panel()).toEqual({ share: 62.5, folded: false })
+    view.resized(4, true)
+    view.show(lead)
+    expect(panel()).toEqual({ share: 62.5, folded: false })
+    view.resized(62.5, true)
+    view.open(clip)
+    expect(panel()).toEqual({ share: 62.5, folded: false })
+  }).pipe(inRegistry)
 )
 
 it.live('the scroll is written once it stands, the rest at once; opened again, the height and scroll are as left', () =>
@@ -202,7 +199,7 @@ it.live('the scroll is written once it stands, the rest at once; opened again, t
         Array.from({ length: 3 }, (_, step) => registry.set(view.arrangementScroll.down, (step + 1) * 0.5))
         registry.set(view.arrangementScroll.across, 3.75)
         registry.set(view.rackScroll, 3.75)
-        view.fold(true)
+        view.resized(44, true)
         yield* Effect.yieldNow
         expect(written().map(({ panel, scroll }) => ({ panel, scroll }))).toEqual([
           { panel: { share: 44, folded: true }, scroll: { arrangement: { down: 0, across: 0 }, rack: 0 } }
