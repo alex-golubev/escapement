@@ -7,7 +7,7 @@ import { coreAtom } from '../queries/core-atom'
 import { Frames, frameMount } from '../components/frames'
 import { masterMeter, sides } from '../components/meter-board'
 import { EngineHost, Measuring } from '../services/engine-host'
-import { logged } from './logged'
+import { logged } from '../components/logged'
 
 /** Measuring the DSP load switched off, or on again. */
 export class SwitchMeasuring extends Command.Service<SwitchMeasuring>()('transport/SwitchMeasuring', {}) {

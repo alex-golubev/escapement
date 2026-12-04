@@ -29,6 +29,12 @@
   gap: var(--u);
 }
 
+/* Wide enough for 522.00, so the field keeps its width as it turns. */
+.tempo .field__value {
+  min-width: 6ch;
+  text-align: right;
+}
+
 /* What is wrong, on the right; nothing while all is well. */
 .transport > .status {
   display: flex;

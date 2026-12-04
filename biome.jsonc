@@ -230,7 +230,7 @@
                     "message": "Imports go one way: app \u2192 pages \u2192 features \u2192 components and queries \u2192 services. The interface has storage and the browser only through services."
                   },
                   {
-                    "group": ["**/pages/**", "**/projects/**", "**/queries/**"],
+                    "group": ["**/pages/**", "**/projects/**", "**/transport/**", "**/queries/**"],
                     "message": "A component knows no feature, page or query: they give it what to draw."
                   }
                 ]

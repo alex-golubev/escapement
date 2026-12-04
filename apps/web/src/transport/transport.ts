@@ -11,8 +11,9 @@ import { DomainOps } from '../services/domain-ops'
 import { EngineHost, EngineState, GaveUp, Transport } from '../services/engine-host'
 import { ProjectSession, Saving } from '../services/session'
 import { Clock } from './clock'
-import { logged } from './logged'
+import { logged } from '../components/logged'
 import { Meters } from './meters'
+import { Tempo } from './tempo'
 import './transport.css'
 
 /** The engine as the transport tells it; why it failed is the log's to say. */
@@ -375,6 +376,7 @@ export const TransportBarNoDeps = TransportDef.make({
       h.div
         .class('transport__metre')
         .children(
+          Tempo(h, { key: 'tempo' }),
           h.span
             .class('field field--readout field--quiet')
             .attr('data-hint', `${signature}: every bar, until time signatures come`)
