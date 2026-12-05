@@ -19,7 +19,7 @@ const buildSilence = Duration.seconds(5)
 const startSilence = Duration.seconds(10)
 
 /** Whether the audio thread answers in time. */
-export const answers = (engine: OutputEngine) =>
+const answers = (engine: OutputEngine) =>
   Effect.map(Effect.timeoutOption(engine.ping('audio'), audioSilence), Option.isSome)
 
 /**
