@@ -1,6 +1,6 @@
 import { it } from '@effect/vitest'
 import { createProject, Id, newId, newWriter } from '@escapement/model'
-import { Boolean, Data, Deferred, Duration, Effect, Fiber, Option, Scope } from 'effect'
+import { Data, Deferred, Duration, Effect, Fiber, Option, Scope } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { TestClock } from 'effect/testing'
 import { expect, vi } from 'vitest'
@@ -46,7 +46,9 @@ it.effect(
       // As IndexedDbDatabase's: its finalizer, added first, closes only a database that opened by then.
       const opened = (name: string, when: Effect.Effect<void>) => (scope: Scope.Scope) => {
         const database = { open: false }
-        const close = Effect.sync(() => Boolean.match(database.open, { onTrue: () => shut(name), onFalse: () => {} }))
+        const close = Effect.sync(() => {
+          if (database.open) shut(name)
+        })
         return Scope.addFinalizer(scope, close).pipe(
           Effect.andThen(when),
           Effect.andThen(

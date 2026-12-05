@@ -22,7 +22,7 @@ import {
   noHolds,
   stepTicks
 } from '@escapement/model'
-import { Boolean, Cause, Effect, Fiber, Layer, Logger, Option } from 'effect'
+import { Cause, Effect, Fiber, Layer, Logger, Option } from 'effect'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import { TestClock } from 'effect/testing'
 import { expect, test, vi } from 'vitest'
@@ -44,21 +44,18 @@ const sleepingContext = (wakes: boolean, running: boolean) => {
   const woken = Promise.withResolvers<void>()
   // Counted aside: a promise a mock returns is listened to, so a refusal the host leaves unhandled would go unseen.
   const resumed = vi.fn()
+  const state: AudioContextState = running ? 'running' : 'suspended'
   const context = Object.assign(new EventTarget(), {
-    state: Boolean.match(running, {
-      onTrue: (): AudioContextState => 'running',
-      onFalse: (): AudioContextState => 'suspended'
-    }),
+    state,
     sampleRate,
     currentTime: 0,
     // Nothing comes out of it: no playhead.
     getOutputTimestamp: (): AudioTimestamp => ({}),
     resume: () => {
       resumed()
-      return Boolean.match(wakes, {
-        onTrue: () => woken.promise,
-        onFalse: () => Promise.reject(new DOMException('The audio device could not start', 'InvalidStateError'))
-      })
+      return wakes
+        ? woken.promise
+        : Promise.reject(new DOMException('The audio device could not start', 'InvalidStateError'))
     }
   })
   const wake = () => {
@@ -165,11 +162,9 @@ const hosted = (
   const by = newWriter('test')
   createProject(doc, by)
   // A kick from the start, its track's clip a bar long.
-  Option.map(addTrack(doc, by, { plugin: plugins.sampler, sounds: { sample: kick } }), (track) =>
-    Option.map(addClip(doc, by, { track, tick: Tick(0) }), (clip) =>
-      addNote(doc, by, clip, { tick: Tick(0), key: defaultNote.key, length: defaultNote.length })
-    )
-  )
+  const track = Option.getOrThrow(addTrack(doc, by, { plugin: plugins.sampler, sounds: { sample: kick } }))
+  const clip = Option.getOrThrow(addClip(doc, by, { track, tick: Tick(0) }))
+  addNote(doc, by, clip, { tick: Tick(0), key: defaultNote.key, length: defaultNote.length })
   const { context, wake, interrupt, resumes } = sleepingContext(wakes, running)
   const start = vi.fn<(started: Started) => void>()
   const tried = vi.fn()
@@ -187,12 +182,7 @@ const hosted = (
         Effect.sync(() => clockStarted()),
         () => Effect.sync(() => clockEnded())
       ).pipe(
-        Effect.andThen(
-          Boolean.match(clockFails, {
-            onTrue: () => Effect.fail(new LoadClockError({ cause: new Error('Not found') })),
-            onFalse: () => Effect.never
-          })
-        ),
+        Effect.andThen(clockFails ? Effect.fail(new LoadClockError({ cause: new Error('Not found') })) : Effect.never),
         Effect.scoped
       ),
     seen
@@ -216,12 +206,7 @@ const hosted = (
         return {
           ...held.engine,
           ping: (thread) =>
-            Effect.suspend(() =>
-              Boolean.match(thread === 'audio', {
-                onTrue: () => audioPing(held.engine.ping(thread)),
-                onFalse: () => held.engine.ping(thread)
-              })
-            )
+            Effect.suspend(() => (thread === 'audio' ? audioPing(held.engine.ping(thread)) : held.engine.ping(thread)))
         }
       }),
     library
@@ -235,19 +220,14 @@ const hosted = (
         // Kept for the page alone: a new browser's.
         preferencesLayer.pipe(Layer.provide(Layer.succeed(KeptViews, Option.none()))),
         Layer.succeed(EngineModule, {
-          module: Boolean.match(loads, {
-            onTrue: () => Effect.succeed(module),
-            onFalse: () => Effect.fail(new EngineLoadError({ cause: new Error('Not found') }))
-          })
+          module: loads ? Effect.succeed(module) : Effect.fail(new EngineLoadError({ cause: new Error('Not found') }))
         }),
         Layer.succeed(PageReopen, {
           taken: Option.fromNullishOr(taken),
           reopen: (kept) =>
-            Boolean.match(keeps, {
-              onTrue: () => Effect.sync(() => reopen(kept)),
-              onFalse: () =>
-                Effect.fail(new CannotReopen({ cause: new DOMException('Access is denied', 'SecurityError') }))
-            }),
+            keeps
+              ? Effect.sync(() => reopen(kept))
+              : Effect.fail(new CannotReopen({ cause: new DOMException('Access is denied', 'SecurityError') })),
           reopening: () => false
         })
       )

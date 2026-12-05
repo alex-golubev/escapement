@@ -1,5 +1,5 @@
 import { expect, it } from '@effect/vitest'
-import { Boolean, Effect } from 'effect'
+import { Effect } from 'effect'
 import { build, type Plugin } from 'vite'
 
 const engine = `${import.meta.dirname}/..`
@@ -17,10 +17,7 @@ const packagesOf = (entry: string) => {
     resolveId: (source, importer) => {
       const bare = !source.startsWith('.') && !source.startsWith('/') && !source.startsWith('\0')
       // A package from outside the workspace is not followed in.
-      Boolean.match(bare && importer !== undefined && !importer.includes('/node_modules/'), {
-        onTrue: () => void packages.add(source),
-        onFalse: () => {}
-      })
+      if (bare && importer !== undefined && !importer.includes('/node_modules/')) packages.add(source)
       return null
     }
   }

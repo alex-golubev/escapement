@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { defaultTempo, type ParamValues, plugins, Sha256, ticksPerQuarter } from '@escapement/engine-description'
-import { Boolean, Cause, Deferred, Effect, Exit, Iterable, Match, MutableList, Option, Result } from 'effect'
+import { Cause, Deferred, Effect, Exit, Iterable, Match, MutableList, Option, Result } from 'effect'
 import { Base64 } from 'effect/encoding'
 import { buildEngine } from '../src/build-thread/build-engine'
 import { sampleQueue } from '../src/build-thread/sample-queue'
@@ -225,8 +225,7 @@ export const batchOf = (written: Written) =>
   )
 
 /** Runs the build thread's steps, and those they queue, until none is left; how many ran. */
-export const runSteps = (engine: TestEngine): number =>
-  Boolean.match(engine.step(), { onTrue: () => 1 + runSteps(engine), onFalse: () => 0 })
+export const runSteps = (engine: TestEngine): number => (engine.step() ? 1 + runSteps(engine) : 0)
 
 /** Stores the sound under `hash`, every step of it at once, and returns the answer. */
 export const storeSound = (engine: TestEngine, channels: ReadonlyArray<Float32Array>, hash: Sha256): SampleAnswer => {
@@ -307,10 +306,8 @@ const thread = (died: (message: string) => void) => {
   const state = { alive: true, hung: false }
   return {
     call: <A>(call: () => A, dead: A): A =>
-      Boolean.match(state.alive, {
-        onFalse: () => dead,
-        onTrue: () =>
-          Result.try(call).pipe(
+      state.alive
+        ? Result.try(call).pipe(
             Result.orElse((error) =>
               Option.match(Option.liftPredicate(error, isTrap), {
                 onNone: () => Result.fail(error),
@@ -324,13 +321,13 @@ const thread = (died: (message: string) => void) => {
             // What isn't a trap is the test's own error: it goes on up.
             Result.getOrThrow
           )
-      }),
+        : dead,
     /** Before the instance gets to the loop: the test would loop with it. */
     hang: () => {
       state.alive = false
       state.hung = true
     },
-    ping: Effect.suspend(() => Boolean.match(state.hung, { onTrue: () => Effect.never, onFalse: () => Effect.void }))
+    ping: Effect.suspend(() => (state.hung ? Effect.never : Effect.void))
   }
 }
 
@@ -358,14 +355,8 @@ export const pageEngine = Effect.fnUntraced(function* (engine: TestEngine) {
   const abandoned = { now: false }
   const held: Omit<Engine, 'node'> = {
     send: (transaction) => {
-      Boolean.match(transaction.commands?.some(Command.$is('HangAudio')) === true, {
-        onTrue: onAudioThread.hang,
-        onFalse: () => {}
-      })
-      Boolean.match(transaction.edits?.some(DeviceEdit.$is('HangBuild')) === true, {
-        onTrue: onBuildThread.hang,
-        onFalse: () => {}
-      })
+      if (transaction.commands?.some(Command.$is('HangAudio')) === true) onAudioThread.hang()
+      if (transaction.edits?.some(DeviceEdit.$is('HangBuild')) === true) onBuildThread.hang()
       return send(transaction)
     },
     events: yield* eventStream(engine.eventRing),

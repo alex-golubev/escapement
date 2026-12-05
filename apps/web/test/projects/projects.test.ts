@@ -1,6 +1,6 @@
 import { describe, expect, it, layer } from '@effect/vitest'
 import { Id } from '@escapement/model'
-import { Array, Boolean, Context, DateTime, Effect, Layer, Option, Ref } from 'effect'
+import { Array, Context, DateTime, Effect, Layer, Option, Ref } from 'effect'
 import { TestClock } from 'effect/testing'
 import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator, HtmlPlay, HtmlScene } from 'effect/ui/html/testing'
@@ -261,10 +261,7 @@ const Kept = Context.Service<Kept>('Kept')
 const listOf = (kept: Kept): ProjectList => {
   const written = (write: Effect.Effect<void>) =>
     Effect.flatMap(Ref.get(kept.refusing), (refusing) =>
-      Boolean.match(refusing, {
-        onTrue: () => Effect.fail(new ListError({ cause: 'refused' })),
-        onFalse: () => write
-      })
+      refusing ? Effect.fail(new ListError({ cause: 'refused' })) : write
     )
   return {
     all: Ref.get(kept.listed),
@@ -278,9 +275,7 @@ const listOf = (kept: Kept): ProjectList => {
       written(
         Ref.update(
           kept.listed,
-          Array.map((project) =>
-            Boolean.match(project.id === id, { onTrue: () => ({ ...project, ...fields }), onFalse: () => project })
-          )
+          Array.map((project) => (project.id === id ? { ...project, ...fields } : project))
         )
       ),
     remove: (id) =>
