@@ -9,19 +9,23 @@ declare global {
 }
 
 /**
- * Fails any test the page throws or complains in, as it does, unless the complaint is one the test `expects`: the test
- * goes on, and the report says each, a timeout's included.
+ * Fails any test a tab of it throws or complains in, as it does, unless the complaint is one the test `expects`: the
+ * test goes on, and the report says each, a timeout's included.
  */
 export const test = base.extend<{ expects: RegExp; complaints: undefined }>({
   // None.
   expects: [/(?!)/, { option: true }],
   complaints: [
-    async ({ page, expects }, use) => {
+    async ({ context, page, expects }, use) => {
       const complains = (type: string, text: string) => /^(?:error|warning)$/.test(type) && text.search(expects) < 0
-      page.on('pageerror', (error) => expect.soft(error.message, 'thrown on the page').toBeUndefined())
-      page.on('console', (message) =>
-        expect.soft(complains(message.type(), message.text()), message.text()).toBe(false)
-      )
+      const watch = (tab: Page) => {
+        tab.on('pageerror', (error) => expect.soft(error.message, 'thrown on the page').toBeUndefined())
+        tab.on('console', (message) =>
+          expect.soft(complains(message.type(), message.text()), message.text()).toBe(false)
+        )
+      }
+      watch(page)
+      context.on('page', watch)
       await use(undefined)
     },
     { auto: true }
