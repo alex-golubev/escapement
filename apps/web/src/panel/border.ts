@@ -23,8 +23,8 @@ export type BorderEvent = typeof BorderEvent.Type
 const keySteps: Record<typeof ArrowKey.Type, number> = { ArrowUp: 0.05, ArrowDown: -0.05 }
 
 /**
- * Where the panel can stand, in shares of the room: at its least and the middle's, or where it is when the room is
- * too low for both.
+ * Where the panel can stand, in shares of the room: at its least and the middle's; in a room too low for both, the
+ * middle keeps its least, or all of a room lower than that, and the panel has what is left.
  */
 const kept = (at: number, least: number) =>
   Number.clamp(Number.clamp(at, { minimum: least, maximum: 1 - least }), { minimum: 0, maximum: 1 })

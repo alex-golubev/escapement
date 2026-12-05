@@ -1,6 +1,7 @@
 // Code says what a value is, not the steps that make it: what steers the flow by hand, throws, changes a value in
 // place, or makes a name or a class to change, is flagged. biome.jsonc leaves out what the architecture keeps plain JS:
-// the threads, the protocol, the synthesis. Its patterns match the whole path, so they start with **. A file mixing plain JS with Effect marks each place instead.
+// the threads, the protocol, the synthesis. Its patterns match the whole path, so they start with **. A file mixing
+// plain JS with Effect marks each place instead.
 language js
 
 or {
