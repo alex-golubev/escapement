@@ -23,7 +23,6 @@ export const eventReader = (storage: SharedArrayBuffer) => {
     if (ring.pop(bytes, length, offset) !== length) throw new Error('An event in the ring is cut short')
   }
   return (): EngineEvent | undefined => {
-    // biome-ignore lint/plugin/declarative: the protocol's reader, plain JS
     if (ring.availableRead() === 0) return undefined
     take(prefix, 0)
     const message = new Uint8Array(sizePrefixBytes + prefixView.getUint32(0, true))

@@ -106,7 +106,6 @@ export const editorOf = Effect.fnUntraced(function* (doc: Y.Doc, by: Writer) {
   )
   /** With no action open, a step starts here. */
   const nextStep = () => {
-    // biome-ignore lint/plugin/declarative: Yjs's undo manager, plain JS
     if (open.size === 0) manager.stopCapturing()
   }
   const step =
@@ -142,7 +141,6 @@ export const editorOf = Effect.fnUntraced(function* (doc: Y.Doc, by: Writer) {
       open.add(action)
       stacksChanged()
       return () => {
-        // biome-ignore lint/plugin/declarative: Yjs's undo manager, plain JS
         if (open.delete(action)) stacksChanged()
       }
     },

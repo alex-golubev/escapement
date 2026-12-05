@@ -43,9 +43,11 @@ of it there, with the reason.
   A service whose shape is someone else's type or plain data is a class: `Page` is an `EventTarget`, `OpenedProject`
   an ID and a name. Required by its shape alone, it would be met by any service of the same fields.
 
-- No flow steered by hand. Choose with Effect — `Option`, `Boolean.match`, `Match`, or a lookup in a record — not `if`,
-  `?:` or `switch`. Repeat with `Array`'s functions or `Effect.repeat`, not a loop. Handle a failure with Effect —
-  `Effect.try`, `catchTag` — not `try`, and fail with it — `Effect.fail`, `Effect.die` — not `throw`.
+- No flow steered by hand. One of two ways is an `if`, with or without an `else`, or a `?:`; never `else if`, an `if`
+  inside an `if` or a `?:` inside a `?:`: join the conditions, or give the inner choice a name or a function. More
+  ways — `Match`, `$match` or a lookup in a record, not `switch`; an `Option` is chosen on with its own functions.
+  Repeat with `Array`'s functions or `Effect.repeat`, not a loop. Handle a failure with Effect — `Effect.try`,
+  `catchTag` — not `try`, and fail with it — `Effect.fail`, `Effect.die` — not `throw`.
 - No data changed in place with `push`, `sort`, `splice`, `delete` or `++`: a new array or object instead. A test
   records the calls of its fake with `vi.fn`, and has it fail with `mockThrow`.
 - `biome-plugins/declarative.grit` flags each of these, `let`, `function` and a class of our own, in the `.ts` and `.js`
