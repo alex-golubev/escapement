@@ -27,5 +27,24 @@ const crossOriginIsolated: Plugin = {
 }
 
 export default defineConfig({
-  plugins: [crossOriginIsolated]
+  plugins: [crossOriginIsolated],
+  build: {
+    rolldownOptions: {
+      output: {
+        // Libraries in files of their own: the browser keeps them over a deploy that uses no other part of them. A group
+        // takes along what its modules import, so Effect's core goes first, or `effect/ui` would take it.
+        codeSplitting: {
+          groups: [
+            {
+              name: 'effect',
+              test: /[\\/]node_modules[\\/](?:effect[\\/](?!dist[\\/]ui[\\/])|@effect[\\/])/,
+              priority: 2
+            },
+            { name: 'effect-ui', test: /[\\/]node_modules[\\/]effect[\\/]dist[\\/]ui[\\/]/, priority: 1 },
+            { name: 'vendor', test: /[\\/]node_modules[\\/]/ }
+          ]
+        }
+      }
+    }
+  }
 })
