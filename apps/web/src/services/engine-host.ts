@@ -48,6 +48,7 @@ import { AudioOutput, type OutputEngine } from './audio-output'
 import { AudioThreadHung, type BuildThreadHung, hangs, startInTime } from './hang-watch'
 import { LoadClocks } from './load-clocks'
 import { Preferences } from './preferences'
+import type { EngineFaults } from './faults'
 import { PageReopen } from './reopen'
 import { ProjectSession } from './session'
 
@@ -118,18 +119,8 @@ export interface EngineHost {
   readonly toStart: Effect.Effect<void>
   /** Wakes the sound if it sleeps, as a note played by hand needs it; nothing while the engine isn't ready. */
   readonly wake: Effect.Effect<void>
-  /** A device edit and a live edit the engine must refuse. */
-  readonly sendBadCommand: Effect.Effect<void>
-  /** Panics the engine's audio thread, for the watchdog to recover from. */
-  readonly panicAudio: Effect.Effect<void>
-  /** Panics the engine's build thread, as `panicAudio` does the audio thread. */
-  readonly panicBuild: Effect.Effect<void>
-  /** Hangs the engine's audio thread, for the watchdog to recover from. */
-  readonly hangAudio: Effect.Effect<void>
-  /** Hangs the engine's build thread, as `hangAudio` does the audio thread. */
-  readonly hangBuild: Effect.Effect<void>
-  /** Breaks the engine's command stream, for the watchdog to recover from. */
-  readonly breakStream: Effect.Effect<void>
+  /** For tests: each does nothing without an engine. */
+  readonly faults: EngineFaults<Effect.Effect<void>>
   /** Cheap enough for every frame; none without an engine. */
   readonly frame: () => Frame | undefined
   readonly measuring: Atom.Atom<Measuring>
@@ -515,14 +506,18 @@ export const engineHostLayer = Layer.effect(
       ).pipe(whenReady),
       toStart: Effect.sync(backToStart).pipe(whenReady),
       wake: whenReady(wake),
-      sendBadCommand: withRun((run) => Effect.sync(() => void run.send(badEdits))),
-      panicAudio: pressing((run, code) => void run.send({ commands: [Command.PanicAudio({ code })] })),
-      panicBuild: pressing((run, code) => void run.send({ edits: [DeviceEdit.PanicBuild({ code })] })),
-      hangAudio: pressing((run, code) => void run.send({ commands: [Command.HangAudio({ code })] })),
-      hangBuild: pressing((run, code) => void run.send({ edits: [DeviceEdit.HangBuild({ code })] })),
-      breakStream: withRun((run) =>
-        Effect.flatMap(Effect.sync(run.breakStream), (written) => ringFull.pipe(Effect.when(Effect.succeed(!written))))
-      ),
+      faults: {
+        panicAudio: pressing((run, code) => void run.send({ commands: [Command.PanicAudio({ code })] })),
+        panicBuild: pressing((run, code) => void run.send({ edits: [DeviceEdit.PanicBuild({ code })] })),
+        hangAudio: pressing((run, code) => void run.send({ commands: [Command.HangAudio({ code })] })),
+        hangBuild: pressing((run, code) => void run.send({ edits: [DeviceEdit.HangBuild({ code })] })),
+        breakStream: withRun((run) =>
+          Effect.flatMap(Effect.sync(run.breakStream), (written) =>
+            ringFull.pipe(Effect.when(Effect.succeed(!written)))
+          )
+        ),
+        sendBadCommand: withRun((run) => Effect.sync(() => void run.send(badEdits)))
+      },
       frame: () => Option.getOrUndefined(Option.map(registry.get(current), ({ frame }) => frame())),
       measuring,
       toggleMeasuring: Effect.suspend(() => setMeasureLoad(!registry.get(measureOn))).pipe(

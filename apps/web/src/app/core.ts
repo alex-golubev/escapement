@@ -3,6 +3,7 @@ import { Digest } from 'effect/crypto'
 import { FetchHttpClient, HttpClient } from 'effect/http'
 import { AtomRegistry } from 'effect/reactivity'
 import { audioOutputLayer } from '../browser/audio-output'
+import { faultsLayer } from '../browser/faults'
 import { loadClocksLayer } from '../browser/load-clocks'
 import { viewStoresLayer } from '../browser/view-stores'
 import { pageLayer } from '../browser/page'
@@ -29,7 +30,8 @@ export const pageLoggerLayer = Logger.layer([Logger.withLeveledConsole(Logger.fo
  */
 const coreServicesLayer = Layer.mergeAll(
   turnsLayer,
-  engineHostLayer,
+  // With the faults its address may ask for.
+  faultsLayer.pipe(Layer.provideMerge(engineHostLayer)),
   tabSyncLayer,
   projectViewLayer,
   leavingLayer
