@@ -1,7 +1,7 @@
-/* The whole window, edge to edge: one block, its rows parted by lines. */
+/* The whole window, edge to edge: one block, its rows parted by lines; the hint line at its foot. */
 .project-page {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
   /* As wide as the window, whatever is in it: a long line is cut short, not the page made wider. */
   grid-template-columns: minmax(0, 1fr);
   height: 100%;
@@ -21,4 +21,22 @@
 .work > .arrangement {
   flex: 1 1 0;
   min-height: var(--least);
+}
+
+/* What is under the hand or has the focus, read when wanted: nothing pops up over the work. */
+.hint {
+  height: 1.625rem;
+  padding: 0 1rem;
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+  background: var(--s-strip);
+  color: var(--t-mid);
+  font-size: 0.6875rem;
+  line-height: 1.625rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.hint[data-idle="true"] {
+  color: var(--t-lo);
 }

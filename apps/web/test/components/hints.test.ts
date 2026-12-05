@@ -1,0 +1,64 @@
+// @vitest-environment happy-dom
+import { Option } from 'effect'
+import { describe, expect, test } from 'vitest'
+import { focusing, type Hand, hintOf, nowhere, pointing } from '../../src/components/hints'
+
+/**
+ * A strip with a hint, on it the tempo with its own and its value in it, Stop with its own, a notice with none; past
+ * the strip, nothing. In happy-dom a focus is always one the page shows.
+ */
+const page = () => {
+  document.body.innerHTML = `
+    <div data-hint="The strip">
+      <button class="tempo" data-hint="Tempo"><b class="value">120</b></button>
+      <button class="stop" data-hint="Stop">Stop</button>
+      <span class="notice">Not saved</span>
+    </div>
+    <p class="past">Nothing</p>`
+  const at = <E extends Element = HTMLElement>(selector: string) =>
+    Option.getOrThrow(Option.fromNullishOr(document.body.querySelector<E>(selector)))
+  return { tempo: at('.tempo'), value: at('.value'), stop: at('.stop'), notice: at('.notice'), past: at('.past') }
+}
+
+/** Where the hand is after the moves, one after another. */
+const after = (...moves: ReadonlyArray<(hand: Hand) => Hand>) => moves.reduce((hand, moved) => moved(hand), nowhere)
+
+/** What the line tells of after the moves, as the page is now. */
+const told = (...moves: ReadonlyArray<(hand: Hand) => Hand>) => Option.getOrUndefined(hintOf(after(...moves)))
+
+describe('the hint line', () => {
+  test('tells of the nearest element with a hint the pointer is on; past them and past the page, of nothing', () => {
+    const { value, notice, past } = page()
+    expect(told()).toBe(undefined)
+    expect(told(pointing(value))).toBe('Tempo')
+    expect(told(pointing(notice))).toBe('The strip')
+    expect(told(pointing(value), pointing(past))).toBe(undefined)
+    expect(told(pointing(value), pointing(null))).toBe(undefined)
+  })
+
+  test('tells of what moved last, the pointer or the focus, and of the other when it has nothing to tell', () => {
+    const { value, stop, past } = page()
+    stop.focus()
+    expect(told(pointing(value), focusing(stop))).toBe('Stop')
+    expect(told(focusing(stop), pointing(value))).toBe('Tempo')
+    expect(told(focusing(stop), pointing(past))).toBe('Stop')
+    stop.blur()
+    // The focus gone off the page: the pointer, which rests where it was.
+    expect(told(pointing(value), focusing(stop), focusing(null))).toBe('Tempo')
+  })
+
+  test('tells of no focus the page does not show', () => {
+    const { stop, past } = page()
+    expect(told(pointing(past), focusing(stop))).toBe(undefined)
+  })
+
+  test('tells anew of a hint the page changes, and no more of an element it takes away', () => {
+    const { tempo, value, stop } = page()
+    stop.focus()
+    const hand = after(focusing(stop), pointing(value))
+    tempo.setAttribute('data-hint', 'Tempo 121')
+    expect(Option.getOrUndefined(hintOf(hand))).toBe('Tempo 121')
+    tempo.remove()
+    expect(Option.getOrUndefined(hintOf(hand))).toBe('Stop')
+  })
+})
