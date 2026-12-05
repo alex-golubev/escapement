@@ -1,5 +1,5 @@
 /**
- * Writes the debug samples and their manifest into `samples/`. Run only to change a sound: the files are the truth,
+ * Writes the drum samples and their manifest into `samples/`. Run only to change a sound: the files are the truth,
  * and projects refer to a sample by its hash, so the output says which hashes changed.
  */
 import { Array, Boolean, Console, DateTime, Effect, FileSystem, Option, Schema } from 'effect'

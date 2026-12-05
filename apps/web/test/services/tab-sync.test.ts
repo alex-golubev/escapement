@@ -116,8 +116,8 @@ const pageOf = (name: string, doc: Y.Doc) =>
   Effect.gen(function* () {
     const session = yield* sessionOf(savedIn(doc), newWriter('page'))
     const page = new EventTarget()
-    const tabs = yield* tabSyncOf(name, session).pipe(Effect.provideService(Page, page))
-    return { session, tabs, page }
+    yield* tabSyncOf(name, session).pipe(Effect.provideService(Page, page))
+    return { session, page }
   })
 
 /** What goes over the project's channel, as one who only listens hears it. */
@@ -173,31 +173,23 @@ test('a change goes out once: what came from another tab is not sent on', () =>
     })
   ))
 
-test('Sync off takes a tab out: it neither sends nor gets; Sync on brings each what the other did meanwhile', () =>
+test('a tab that joins brings each what the other did before', () =>
   run(
     Effect.gen(function* () {
-      const registry = yield* AtomRegistry.AtomRegistry
       const name = yield* freshName
       const here = newProject()
       const there = loaded(here)
       yield* pageOf(name, here)
-      const { tabs } = yield* pageOf(name, there)
-      expect(registry.get(tabs.on)).toBe(true)
-      yield* tabs.toggle
-      expect(registry.get(tabs.on)).toBe(false)
       setTempo(here, by, 150)
       toggle(there, 3)
       yield* settled
-      expect(tempoOf(there)).toBe(defaultTempo)
-      expect(notesOf(here)).toHaveLength(0)
-      yield* tabs.toggle
-      expect(registry.get(tabs.on)).toBe(true)
+      yield* pageOf(name, there)
       yield* until(() => tempoOf(there) === 150 && notesOf(here).length === 1)
       expect(projectOf(here)).toEqual(projectOf(there))
     })
   ))
 
-test('a bug in keeping in step is logged and takes the tab out, as Sync off does; Sync on brings it back', () => {
+test("a bug in keeping in step is logged and takes the tab out for good, letting go of the others' holds and they of its own", () => {
   const { layer, logged } = logs()
   return run(
     Effect.gen(function* () {
@@ -205,41 +197,28 @@ test('a bug in keeping in step is logged and takes the tab out, as Sync off does
       const name = yield* freshName
       const here = newProject()
       const there = loaded(here)
-      const { tabs } = yield* pageOf(name, here)
-      yield* pageOf(name, there)
+      const a = yield* pageOf(name, here)
+      const b = yield* pageOf(name, there)
+      registry.set(a.session.holds, holding(noHolds, kickVolume(here), 0.2))
+      registry.set(b.session.holds, holding(noHolds, HoldTarget.Tempo(), 140))
+      yield* until(
+        () => registry.get(a.session.heldElsewhere).length === 1 && registry.get(b.session.heldElsewhere).length === 1
+      )
       yield* settled
       // The next change can't go out.
       vi.spyOn(BroadcastChannel.prototype, 'postMessage').mockThrowOnce(new Error('A bug'))
       setTempo(here, by, 150)
-      yield* until(() => !registry.get(tabs.on))
+      yield* until(() => logged().length === 1)
       expect(logged().map(({ message }) => message)).toEqual([['A bug took the page out of step with the other tabs']])
       expect(Cause.pretty(logged()[0].cause)).toContain('A bug')
+      expect(registry.get(a.session.heldElsewhere)).toEqual(noHolds)
+      yield* until(() => registry.get(b.session.heldElsewhere).length === 0)
+      toggle(here, 3)
       yield* settled
-      expect(tempoOf(there)).toBe(defaultTempo)
-      yield* tabs.toggle
-      yield* until(() => tempoOf(there) === 150)
+      expect([tempoOf(there), notesOf(there)]).toEqual([defaultTempo, []])
     }).pipe(Effect.provide(layer))
   )
 })
-
-test('the same step switched on in two tabs apart is two notes once they merge, and one click switches both off', () =>
-  run(
-    Effect.gen(function* () {
-      const name = yield* freshName
-      const here = newProject()
-      const there = loaded(here)
-      yield* pageOf(name, here)
-      const { tabs } = yield* pageOf(name, there)
-      yield* tabs.toggle
-      toggle(here, 5)
-      toggle(there, 5)
-      yield* tabs.toggle
-      yield* until(() => notesOf(here).length === 2 && notesOf(there).length === 2)
-      toggle(there, 5)
-      yield* until(() => notesOf(here).length === 0)
-      expect(notesOf(there)).toHaveLength(0)
-    })
-  ))
 
 test('a message that is not one, or is broken, is logged and left out, and the tabs stay in step', () => {
   const { layer, logged } = logs()
@@ -436,30 +415,6 @@ test("a tab's own turn plays over another's; of two others turning one control, 
       )
       expect(registry.get(a.session.heldElsewhere)).toEqual(registry.get(first.session.holds))
       expect(registry.get(a.session.heldElsewhere)).not.toEqual(registry.get(second.session.holds))
-    })
-  ))
-
-test("Sync off lets go of the other tabs' holds, and they of its own; Sync on tells them again", () =>
-  run(
-    Effect.gen(function* () {
-      const registry = yield* AtomRegistry.AtomRegistry
-      const name = yield* freshName
-      const here = newProject()
-      const there = loaded(here)
-      const a = yield* pageOf(name, here)
-      const b = yield* pageOf(name, there)
-      const target = kickVolume(here)
-      registry.set(a.session.holds, holding(noHolds, target, 0.2))
-      registry.set(b.session.holds, holding(noHolds, HoldTarget.Tempo(), 140))
-      yield* until(() => registry.get(a.session.heldElsewhere).length === 1)
-      yield* until(() => registry.get(b.session.heldElsewhere).length === 1)
-      yield* b.tabs.toggle
-      expect(registry.get(b.session.heldElsewhere)).toEqual(noHolds)
-      yield* until(() => registry.get(a.session.heldElsewhere).length === 0)
-      yield* b.tabs.toggle
-      yield* until(
-        () => registry.get(a.session.heldElsewhere).length === 1 && registry.get(b.session.heldElsewhere).length === 1
-      )
     })
   ))
 

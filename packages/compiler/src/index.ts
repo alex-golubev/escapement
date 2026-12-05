@@ -3,7 +3,6 @@ export {
   type Compiler,
   compile,
   type SoundLibrary,
-  SoundStatus,
-  storeWithStatus
+  SoundStatus
 } from './compiler'
 export type { Client } from './picture'

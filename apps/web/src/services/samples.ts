@@ -153,16 +153,6 @@ export const manifestLoads = (
     })
   )
 
-/** A sound the engine must refuse: a number in it isn't one. Made anew by each load, since it goes over. */
-export const badSample = (name: string, sampleRate: number, show: ShowSample): PageSample => ({
-  name,
-  hash: Sha256('ba'.repeat(32)),
-  load: show(name, LoadStatus.Loading()).pipe(
-    Effect.andThen(show(name, LoadStatus.Storing({}))),
-    Effect.andThen(Effect.sync(() => ({ sampleRate, channels: [Float32Array.of(0, Number.NaN, 0)] })))
-  )
-})
-
 /** The manifest's samples as the compiler takes them; one it doesn't have shows under its hash. */
 export const manifestLibrary = (
   context: BaseAudioContext,

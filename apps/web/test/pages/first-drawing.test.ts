@@ -14,7 +14,7 @@ import { domainOpsLayer } from '../../src/services/domain-ops'
 import { ProjectView, projectViewOf } from '../../src/services/project-view'
 import { ProjectSession, sessionOf } from '../../src/services/session'
 import { turnsLayer } from '../../src/services/turns'
-import { centres, viewStoreOf } from '../../src/services/view-store'
+import { viewStoreOf } from '../../src/services/view-store'
 import { Tempo } from '../../src/transport/tempo'
 import { container, until } from '../frames'
 import { savedIn } from '../saved-in'
@@ -58,8 +58,7 @@ describe("what the page draws first is the core's", () => {
       const store = yield* Effect.provide(Effect.service(KeyValueStore.KeyValueStore), KeyValueStore.layerMemory)
       const view = yield* projectViewOf(
         yield* viewStoreOf(store, Id('project'), () => true),
-        yield* followProject(doc()),
-        centres
+        yield* followProject(doc())
       )
       view.resized(62.5, false)
       const core = Layer.mergeAll(Layer.succeed(ProjectView, view), Layer.succeed(AtomRegistry.AtomRegistry, registry))

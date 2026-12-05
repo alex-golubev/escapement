@@ -98,8 +98,3 @@ export interface StopProcessor {
 
 /** What the page sends the processor. */
 export type ToProcessor = StopProcessor | Ping
-
-/** Sent once by the processor at start. */
-export interface WorkletInfo {
-  hasPerformanceNow: boolean
-}

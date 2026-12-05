@@ -56,8 +56,8 @@ own must too.
 | `crates/engine-wasm`          | The engine's WebAssembly exports                                                                      |
 | `crates/describe-plugins`     | Prints the engine's descriptions for code generation                                                  |
 | `schema`                      | The FlatBuffers schema of what the page and the engine send each other                                |
-| `tools`                       | Code generation, the debug samples and the mutation tests                                             |
-| `samples`                     | Debug drum sounds, synthesized by `tools`, CC0                                                        |
+| `tools`                       | Code generation, the drum samples and the mutation tests                                              |
+| `samples`                     | Drum sounds, synthesized by `tools`, CC0                                                              |
 
 ## Development
 

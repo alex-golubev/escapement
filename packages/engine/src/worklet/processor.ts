@@ -1,4 +1,4 @@
-import { type EngineProcessorOptions, type Pong, processorName, type ToProcessor, type WorkletInfo } from '../protocol'
+import { type EngineProcessorOptions, type Pong, processorName, type ToProcessor } from '../protocol'
 import { startAudioThread } from '../threads'
 import { createEngineBlock, type RenderBlock } from './engine-block'
 
@@ -22,8 +22,6 @@ class EngineProcessor extends AudioWorkletProcessor {
       }
     }
     this.port.onmessage = ({ data }: MessageEvent<ToProcessor>) => answers[data._tag]?.()
-    const info: WorkletInfo = { hasPerformanceNow: 'performance' in globalThis }
-    this.port.postMessage(info)
   }
 
   /** Until stopped: a node renders on while this says so, connected or not. */

@@ -2,22 +2,11 @@ import { byContent, type Id, type ProjectAtoms } from '@escapement/model'
 import { Boolean, Context, Effect, Equal, FiberSet, Layer, Option } from 'effect'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import { ProjectSession } from './session'
-import {
-  type Centre,
-  centresFor,
-  firstView,
-  type PanelHeight,
-  type Scroll,
-  Shown,
-  type View,
-  ViewStore
-} from './view-store'
+import { type Centre, firstView, type PanelHeight, type Scroll, Shown, type View, ViewStore } from './view-store'
 
 /** How this page shows the project, its own as solo is, kept for the project with each change. */
 export interface ProjectView {
-  /** What the middle can show in this build, in the order of its buttons. */
-  readonly centres: ReadonlyArray<Centre>
-  /** What the middle shows: one saved that this build hasn't, the first it has. */
+  /** What the middle shows. */
   readonly centre: Atom.Atom<Centre>
   /** What the panel shows, while it is live: none before anything is, and while it is gone. */
   readonly below: Atom.Atom<Option.Option<Shown>>
@@ -49,11 +38,7 @@ export const ProjectView = Context.Service<ProjectView>('ProjectView')
 const scrollStands = '300 millis'
 
 /** The project's view as `store` saved it, or a new project's, written as it changes: the scroll once it stands. */
-export const projectViewOf = Effect.fnUntraced(function* (
-  store: ViewStore,
-  project: ProjectAtoms,
-  centres: ReadonlyArray<Centre>
-) {
+export const projectViewOf = Effect.fnUntraced(function* (store: ViewStore, project: ProjectAtoms) {
   const registry = yield* AtomRegistry.AtomRegistry
   const { scroll: scrolledFrom, ...shownFrom } = Option.getOrElse(store.saved, () => firstView)
   const state = Atom.make<Omit<View, 'scroll'>>(shownFrom).pipe(
@@ -108,13 +93,7 @@ export const projectViewOf = Effect.fnUntraced(function* (
   const showing = (shown: Shown) =>
     registry.update(state, (view) => ({ ...view, below: Option.some(shown), panel: { ...view.panel, folded: false } }))
   const view: ProjectView = {
-    centres,
-    centre: byContent((get) =>
-      Option.getOrElse(
-        Option.liftPredicate(get(state).centre, (centre) => centres.includes(centre)),
-        () => centres[0]
-      )
-    ).pipe(Atom.keepAlive),
+    centre: byContent((get) => get(state).centre).pipe(Atom.keepAlive),
     below,
     track,
     isChosen: Atom.family((id: Id) => byContent((get) => Option.contains(get(track), id))),
@@ -138,6 +117,6 @@ export const projectViewLayer = Layer.effect(
   ProjectView,
   Effect.gen(function* () {
     const session = yield* ProjectSession
-    return yield* projectViewOf(yield* ViewStore, session.project, centresFor(import.meta.env.DEV))
+    return yield* projectViewOf(yield* ViewStore, session.project)
   })
 )

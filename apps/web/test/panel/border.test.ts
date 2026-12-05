@@ -10,7 +10,7 @@ import * as Y from 'yjs'
 import { Panel } from '../../src/panel/panel'
 import { coreInRegistry } from '../../src/queries/core-shared'
 import { ProjectView, projectViewOf } from '../../src/services/project-view'
-import { centres, viewStoreOf } from '../../src/services/view-store'
+import { viewStoreOf } from '../../src/services/view-store'
 import { container, until } from '../frames'
 import { listening } from '../listening'
 
@@ -35,11 +35,7 @@ const mounted = Effect.suspend(() => {
     const doc = new Y.Doc()
     createProject(doc, newWriter('test'))
     const store = yield* Effect.provide(Effect.service(KeyValueStore.KeyValueStore), KeyValueStore.layerMemory)
-    const view = yield* projectViewOf(
-      yield* viewStoreOf(store, Id('project'), () => true),
-      yield* followProject(doc),
-      centres
-    )
+    const view = yield* projectViewOf(yield* viewStoreOf(store, Id('project'), () => true), yield* followProject(doc))
     yield* Layer.build(coreInRegistry<ProjectView>()).pipe(Effect.provideService(ProjectView, view))
     const listeners = yield* listening
     const room = standing(yield* container, () => ({ top: 0, bottom: 800 }))

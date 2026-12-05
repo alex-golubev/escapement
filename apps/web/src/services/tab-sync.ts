@@ -245,23 +245,11 @@ const join = Effect.fnUntraced(function* (
 export const projectChannel = (name: string, doc: Y.Doc) =>
   [name, `v${messageForm}`, ...Option.toArray(readProjectId(doc))].join('/')
 
-export interface TabSync {
-  /** Whether the page is in step with the other tabs of its project: unless asked otherwise, or a bug took it out. */
-  readonly on: Atom.Atom<boolean>
-  /**
-   * Out of step and back, so what each tab did meanwhile can be seen to merge. Only the channel: a tab out of step still
-   * saves to the storage the others share, which a reload, or y-indexeddb packing its records, reads back.
-   */
-  readonly toggle: Effect.Effect<void>
-}
-
-export const TabSync = Context.Service<TabSync>('TabSync')
-
 /**
  * The page's document and holds in step with the other tabs of its project, on its channel under `name`, while the scope
  * is open. A page hidden, closed or in the browser's cache, holds nothing for them: they let go of its holds at once.
  * It stays on the channel, so Chrome drops one in its cache that a message comes to, and none comes back behind. A bug
- * in keeping in step is logged and takes the page out of step, as Sync off does; Sync on tries again.
+ * in keeping in step is logged and takes the page out of step for good: it still saves to the storage the tabs share.
  */
 export const tabSyncOf = Effect.fnUntraced(function* (
   name: string,
@@ -275,7 +263,6 @@ export const tabSyncOf = Effect.fnUntraced(function* (
     Effect.sync(() => new Awareness(doc)),
     (awareness) => Effect.sync(() => awareness.destroy())
   )
-  const on = Atom.make(true).pipe(Atom.keepAlive)
   const shown = Atom.make(true).pipe(Atom.keepAlive)
   yield* subscribed(() => {
     const hide = () => registry.set(shown, false)
@@ -287,32 +274,18 @@ export const tabSyncOf = Effect.fnUntraced(function* (
       page.removeEventListener('pagehide', hide)
     }
   })
-  const joined = yield* FiberHandle.make<void, never>()
-  const inStep = Effect.scoped(
-    join(channels.open(channel), { doc, awareness, registry, holds, heldElsewhere, shown })
-  ).pipe(
-    Effect.catchCauseIf(
-      (cause) => !Cause.hasInterruptsOnly(cause),
-      (cause) =>
-        Effect.logError('A bug took the page out of step with the other tabs', cause).pipe(
-          Effect.andThen(Effect.sync(() => registry.set(on, false)))
-        )
-    )
+  // On the channel before the page goes on: it hears what is sent from then on.
+  yield* Effect.forkScoped(
+    Effect.scoped(join(channels.open(channel), { doc, awareness, registry, holds, heldElsewhere, shown })).pipe(
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        (cause) => Effect.logError('A bug took the page out of step with the other tabs', cause)
+      )
+    ),
+    { startImmediately: true }
   )
-  const run = yield* FiberSet.makeRuntime<never>()
-  // As it changes, so a page never joins twice.
-  const follow = Boolean.match({
-    onTrue: () => FiberHandle.run(joined, inStep, { onlyIfMissing: true }),
-    onFalse: () => FiberHandle.clear(joined)
-  })
-  yield* subscribed(() => registry.subscribe(on, (now) => run(follow(now)), { immediate: true }))
-  return {
-    on,
-    toggle: Effect.sync(() => registry.update(on, (now) => !now))
-  } satisfies TabSync
 })
 
-export const tabSyncLayer = Layer.effect(
-  TabSync,
+export const tabSyncLayer = Layer.effectDiscard(
   Effect.flatMap(ProjectSession, (session) => tabSyncOf(storageName, session))
 )
