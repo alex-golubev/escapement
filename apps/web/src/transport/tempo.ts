@@ -1,9 +1,18 @@
 import { defaultTempo, maxTempo, minTempo } from '@escapement/engine-description'
 import { HoldTarget } from '@escapement/model'
 import { Number, Option, Schema } from 'effect'
-import { Component, Mount, UiSchema } from 'effect/ui'
+import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { shownValue, TurnControl, TurnEvent, TurnInput, type TurnScale, Turning, turned } from '../components/turn'
+import {
+  shownValue,
+  TurnControl,
+  TurnEvent,
+  TurnInput,
+  type TurnScale,
+  Turning,
+  turned,
+  withTurnControl
+} from '../components/turn'
 import { coreShared } from '../queries/core-shared'
 import { ProjectSession } from '../services/session'
 
@@ -74,4 +83,4 @@ export const TempoNoDeps = Html.component({
   }
 })
 
-export const Tempo = TempoNoDeps.pipe(Component.provide(TurnControl.layer))
+export const Tempo = TempoNoDeps.pipe(withTurnControl)

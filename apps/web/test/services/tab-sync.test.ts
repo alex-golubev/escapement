@@ -296,7 +296,7 @@ test("a knob turned in one tab plays in another's engine as it turns, never goin
       const there = loaded(here)
       const a = yield* pageOf(name, here)
       const b = yield* pageOf(name, there)
-      const turns = yield* turnsOf(yield* editorOf(here, a.session.writer), a.session.holds)
+      const control = yield* (yield* turnsOf(yield* editorOf(here, a.session.writer), a.session.holds)).control
       const send = vi.fn<Send>(() => true)
       yield* compile(
         b.session.project,
@@ -322,15 +322,15 @@ test("a knob turned in one tab plays in another's engine as it turns, never goin
       const target = kickVolume(here)
       const shown = () => registry.get(b.session.held(kickVolume(there)))
       const moves = [0.7, 0.6, 0.5, 0.4, 0.3]
-      turns.begin(target, 0.8)
+      control.begin(target, 0.8)
       yield* Effect.forEach(
         moves,
-        (value) => Effect.sync(() => turns.move(target, value)).pipe(Effect.andThen(Effect.sleep('15 millis'))),
+        (value) => Effect.sync(() => control.move(target, value)).pipe(Effect.andThen(Effect.sleep('15 millis'))),
         { discard: true }
       )
       yield* until(() => Option.getOrUndefined(shown()) === 0.3)
       expect(volumes().at(-1)).toBe(0.3)
-      turns.release(target)
+      control.release(target)
       yield* until(() => registry.get(b.session.heldElsewhere).length === 0)
       expect(shown()).toEqual(Option.none())
       yield* settled
