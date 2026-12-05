@@ -1,14 +1,6 @@
-export { type BenchmarkPlay, benchmarkEngine, type BenchmarkResult } from './benchmark'
 export { Command, LoopTicks, noPlace, PageNote, type Place, PlacePress } from './commands'
 export { DeviceEdit } from './device-edits'
-export {
-  compileEngine,
-  type Engine,
-  type EngineFailure,
-  type EngineThread,
-  startEngine,
-  workletInfo
-} from './engine'
+export { compileEngine, type Engine, type EngineFailure, type EngineThread, startEngine } from './engine'
 export { BuildThreadError, CommandStreamError, EngineLoadError, EngineStartError, ProcessorError } from './errors'
 export { EngineEvent } from './events'
 export {

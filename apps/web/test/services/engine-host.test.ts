@@ -23,21 +23,12 @@ import {
   stepTicks
 } from '@escapement/model'
 import { Boolean, Cause, Effect, Fiber, Layer, Option } from 'effect'
-import { Digest } from 'effect/crypto'
-import { FetchHttpClient } from 'effect/http'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import { TestClock } from 'effect/testing'
 import { expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { AudioOutput, type OutputContext } from '../../src/services/audio-output'
-import {
-  EngineHost,
-  EngineModule,
-  EngineState,
-  engineHostLayer,
-  LoadState,
-  type Restarts
-} from '../../src/services/engine-host'
+import { EngineHost, EngineModule, EngineState, engineHostLayer, type Restarts } from '../../src/services/engine-host'
 import { LoadClocks } from '../../src/services/load-clocks'
 import { preferencesLayer } from '../../src/services/preferences'
 import { CannotReopen, PageReopen, type Taken } from '../../src/services/reopen'
@@ -177,25 +168,6 @@ const hosted = (
       addNote(doc, by, clip, { tick: Tick(0), key: defaultNote.key, length: defaultNote.length })
     )
   )
-  // The filter on the master, for Load to turn, as no operation puts an effect anywhere yet.
-  doc.transact(() =>
-    doc.getMap('master').set(
-      'slots',
-      new Y.Map<unknown>([
-        [
-          'filter',
-          new Y.Map<unknown>(
-            Object.entries({
-              plugin: { id: plugins.filter.id, version: plugins.filter.version },
-              params: new Y.Map(),
-              order: 'a0',
-              deleted: false
-            })
-          )
-        ]
-      ])
-    )
-  )
   const { context, wake, interrupt, resumes } = sleepingContext(wakes, running)
   const start = vi.fn<(started: Started) => void>()
   const tried = vi.fn()
@@ -277,9 +249,7 @@ const hosted = (
         })
       )
     ),
-    Layer.provideMerge(TestClock.layer()),
-    // Benchmark's sounds come over the network; these tests play no Benchmark.
-    Layer.provideMerge(Layer.mergeAll(FetchHttpClient.layer, Digest.layerWebCrypto))
+    Layer.provideMerge(TestClock.layer())
   )
   return Effect.gen(function* () {
     const registry = yield* AtomRegistry.AtomRegistry
@@ -470,8 +440,7 @@ test("the DSP load is measured while it plays in sight, its clock's thread kept 
       yield* until(() => clockThreads().running === 1)
       expect([registry.get(host.measuring), clockThreads().started, bursting(first)]).toEqual(['on', 2, true])
       // A new engine, a thread of its own; the old one's goes with it.
-      yield* host.restart
-      const second = yield* ready(hosting, 2)
+      const second = yield* panicked(hosting, first, 2)
       yield* until(() => clockThreads().started === 3 && clockThreads().running === 1)
       expect(bursting(second)).toBe(true)
     })
@@ -527,32 +496,13 @@ test("another tab's hold plays over the document, as this page's own does, until
     })
   ))
 
-test("a restart while playing makes a new engine on the same context, which plays on from the loop's start", () =>
-  hosting((hosting) =>
-    Effect.gen(function* () {
-      const { host, registry } = hosting
-      const first = yield* playing(hosting)
-      expect(loudest(first.blocks(100))).toBeGreaterThan(0.001)
-      expect(first.engine.readTelemetry()?.position).toBeGreaterThan(stepTicks)
-
-      yield* host.restart
-      const second = yield* ready(hosting, 2)
-      playsFromTheStart(second)
-      expect(registry.get(host.transport)).toBe('playing')
-      expect(registry.get(host.restarts).count).toBe(0)
-      // The page's buttons reach the new engine: the old one, stopping, left it in place.
-      yield* panicked(hosting, second, 3)
-    })
-  ))
-
-test('a restart while Play wakes the sound leaves the new engine playing once the context runs', () =>
+test('a panic while Play wakes the sound leaves the new engine playing once the context runs', () =>
   hosting((hosting) =>
     Effect.gen(function* () {
       const { host, registry, wake } = hosting
-      yield* ready(hosting, 1)
+      const first = yield* ready(hosting, 1)
       const pressed = yield* Effect.forkChild(host.togglePlay, { startImmediately: true })
-      yield* host.restart
-      const second = yield* ready(hosting, 2)
+      const second = yield* panicked(hosting, first, 2)
       wake()
       yield* Fiber.join(pressed)
       second.settle()
@@ -686,18 +636,6 @@ test('a failure while the arrangement is stopped shows no time back: no sound we
     })
   ))
 
-test('a restart the page asked for, not a failure, shows no time back', () =>
-  hosting((hosting) =>
-    Effect.gen(function* () {
-      const { host, registry } = hosting
-      yield* playing(hosting)
-      yield* host.restart
-      playsFromTheStart(yield* ready(hosting, 2))
-      yield* TestClock.adjust('1 second')
-      expect(registry.get(host.restarts)).toEqual({ count: 0, last: Option.none(), backInMs: Option.none() })
-    })
-  ))
-
 test('a panic of the build thread: the watchdog makes a new engine, which plays on', () =>
   hosting((hosting) =>
     Effect.gen(function* () {
@@ -712,7 +650,7 @@ test('a panic of the build thread: the watchdog makes a new engine, which plays 
     })
   ))
 
-test('on the third failure within a minute the watchdog gives up and the arrangement stops; a restart counts afresh', () =>
+test('on the third failure within a minute the watchdog gives up and the arrangement stops', () =>
   hosting((hosting) =>
     Effect.gen(function* () {
       const { host, registry } = hosting
@@ -736,14 +674,6 @@ test('on the third failure within a minute the watchdog gives up and the arrange
       expect(registry.get(host.restarts)).toMatchObject({ count: 2 })
       expect(registry.get(host.restarts).backInMs).toEqual(Option.none())
       expect(hosting.started()).toHaveLength(3)
-
-      yield* host.restart
-      const fourth = yield* ready(hosting, 4)
-      fourth.settle()
-      fourth.blocks(1)
-      expect(fourth.engine.readTelemetry()).toMatchObject({ playing: false })
-      yield* panicked(hosting, fourth, 5)
-      expect(registry.get(host.restarts).count).toBe(3)
     })
   ))
 
@@ -918,17 +848,16 @@ test('a hang of the audio thread while playing: the page lets the thread go and 
       expect(first.abandoned()).toBe(true)
       expect(reopens()).toEqual([takenAfterHang([expect.any(Number)])])
       expect(seenState(registry.get(host.state))).toEqual({ _tag: 'Hung', error: audioHung })
-      // Until the page is gone, nothing touches the context: Play doesn't wake it, Restart starts nothing on it.
+      // Until the page is gone, nothing touches the context: Play doesn't wake it, and no new engine starts on it.
       yield* host.togglePlay
       yield* host.togglePlay
-      yield* host.restart
       yield* Effect.yieldNow
       expect(hosting.resumes()).toBe(resumes)
       expect(hosting.starts()).toBe(1)
     })
   ))
 
-test('on the third hang within a minute the page stays, stopped, and Restart does nothing', () =>
+test('on the third hang within a minute the page stays, stopped, with no new engine', () =>
   hosting(
     (hosting) =>
       Effect.gen(function* () {
@@ -943,7 +872,6 @@ test('on the third hang within a minute the page stays, stopped, and Restart doe
         expect(first.abandoned()).toBe(true)
         expect(reopens()).toEqual([])
         expect(registry.get(host.transport)).toBe('stopped')
-        yield* host.restart
         yield* Effect.yieldNow
         expect(hosting.starts()).toBe(1)
       }),
@@ -1033,21 +961,6 @@ test('a computer that wakes from sleep, its answer missed once while blocks stan
     })
   ))
 
-test('Restart before the watchdog notices the audio thread hang does nothing, and the page reopens', () =>
-  hosting((hosting) =>
-    Effect.gen(function* () {
-      const first = yield* playing(hosting)
-      first.blocks(10)
-      yield* hosting.host.hangAudio
-      const restarting = yield* Effect.forkChild(hosting.host.restart, { startImmediately: true })
-      yield* TestClock.adjust('7 seconds')
-      yield* Fiber.join(restarting)
-      yield* until(() => hosting.reopens().length === 1)
-      expect(first.abandoned()).toBe(true)
-      expect(hosting.starts()).toBe(1)
-    })
-  ))
-
 test('an engine whose first start never ends is given up after ten seconds, with the reason', () =>
   hosting(
     (hosting) =>
@@ -1094,49 +1007,7 @@ test("a page that can't take along how often it hung stays, stopped, rather than
     { keeps: false }
   ))
 
-test('Load turns the filter 1000 times a second and rebuilds every second for ten seconds, then lets go: the document never changes and the engine refuses nothing', () =>
-  hosting((hosting) =>
-    Effect.gen(function* () {
-      const { host, session, registry } = hosting
-      const engine = yield* playing(hosting)
-      const before = registry.get(session.project.master)
-      const loading = yield* Effect.forkChild(host.runLoad)
-      yield* until(() => registry.get(host.load)._tag === 'Running')
-      // A second press meanwhile adds nothing.
-      yield* host.runLoad
-      yield* Effect.replicateEffect(
-        TestClock.adjust('100 millis').pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              engine.settle()
-              engine.blocks(38)
-            })
-          )
-        ),
-        100,
-        { discard: true }
-      )
-      yield* Fiber.join(loading)
-      expect(registry.get(host.load)).toEqual(LoadState.Done({ moves: 10_000, rebuilds: 10, seconds: 10 }))
-      expect(registry.get(session.holds)).toEqual(noHolds)
-      expect(registry.get(session.project.master)).toEqual(before)
-      expect(registry.get(host.events)).toEqual([])
-      expect(engine.engine.readTelemetry()).toMatchObject({ epoch: 10, playing: true, lostNotes: 0 })
-    })
-  ))
-
-test('Load does nothing while the engine sleeps until Play, and says why', () =>
-  hosting((hosting) =>
-    Effect.gen(function* () {
-      const { host, session, registry } = hosting
-      yield* ready(hosting, 1)
-      yield* host.runLoad
-      expect(registry.get(host.load)).toEqual(LoadState.Asleep())
-      expect(registry.get(session.holds)).toEqual(noHolds)
-    })
-  ))
-
-test('an engine started in place of one that failed says so; the first, and one a restart asks for, do not', () =>
+test('an engine started in place of one that failed says so; the first does not', () =>
   Effect.runPromise(
     Effect.all([
       hosted(
@@ -1163,23 +1034,6 @@ test('an engine started in place of one that failed says so; the first, and one 
             })
           }),
         { startHangs: (attempt) => attempt === 2 }
-      ),
-      hosted(
-        (hosting) =>
-          Effect.gen(function* () {
-            const first = yield* playing(hosting)
-            yield* hosting.host.panicAudio
-            first.blocks(1)
-            yield* ready(hosting, 2)
-            // After a failure, but asked for.
-            yield* hosting.host.restart
-            yield* until(() => hosting.starts() === 3)
-            expect(seenState(hosting.registry.get(hosting.host.state))).toEqual({
-              _tag: 'Starting',
-              afterFailure: false
-            })
-          }),
-        { startHangs: (attempt) => attempt === 3 }
       ),
       hosted(
         (hosting) =>

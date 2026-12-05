@@ -7,7 +7,7 @@ import { AtomRegistry } from 'effect/reactivity'
 import { expect, vi } from 'vitest'
 import * as Y from 'yjs'
 import { projectViewOf } from '../../src/services/project-view'
-import { centres, type Shown, type View, viewStoreOf } from '../../src/services/view-store'
+import { type Shown, type View, viewStoreOf } from '../../src/services/view-store'
 
 const writer = newWriter('test')
 
@@ -27,7 +27,7 @@ const viewIn = (store: KeyValueStore.KeyValueStore, doc: Y.Doc) =>
   Effect.gen(function* () {
     const registry = yield* AtomRegistry.AtomRegistry
     const kept = yield* viewStoreOf(store, Id('project'), () => true)
-    const view = yield* projectViewOf(kept, yield* followProject(doc), centres)
+    const view = yield* projectViewOf(kept, yield* followProject(doc))
     const shown = () => ({
       centre: registry.get(view.centre),
       below: registry.get(view.below),
@@ -123,7 +123,7 @@ it.effect('each change is kept for the project: opened again, it is shown as it 
   }).pipe(inRegistry)
 )
 
-it.effect('a change to what is already shown writes nothing; a saved middle this build has not shows its first', () =>
+it.effect('a change to what is already shown writes nothing', () =>
   Effect.gen(function* () {
     const store = yield* memory
     const { doc, lead } = twoTracks()
@@ -137,22 +137,15 @@ it.effect('a change to what is already shown writes nothing; a saved middle this
           kept.save(view)
         )
     }
-    const view = yield* projectViewOf(counting, yield* followProject(doc), centres)
+    const view = yield* projectViewOf(counting, yield* followProject(doc))
     view.show(lead)
-    view.turnTo('debug')
+    view.turnTo('mixer')
     yield* Effect.yieldNow
     expect(written.count).toBe(2)
     view.show(lead)
-    view.turnTo('debug')
+    view.turnTo('mixer')
     yield* Effect.yieldNow
     expect(written.count).toBe(2)
-    const registry = yield* AtomRegistry.AtomRegistry
-    const reopened = yield* projectViewOf(
-      yield* viewStoreOf(store, Id('project'), () => true),
-      yield* followProject(doc),
-      ['arrangement', 'mixer']
-    )
-    expect([registry.get(reopened.centre), reopened.centres]).toEqual(['arrangement', ['arrangement', 'mixer']])
   }).pipe(inRegistry)
 )
 
@@ -195,7 +188,7 @@ it.live('the scroll is written once it stands, the rest at once; opened again, t
     const written = () => write.mock.calls.map(([view]) => view)
     yield* Effect.scoped(
       Effect.gen(function* () {
-        const view = yield* projectViewOf(watched, yield* followProject(doc), centres)
+        const view = yield* projectViewOf(watched, yield* followProject(doc))
         Array.from({ length: 3 }, (_, step) => registry.set(view.arrangementScroll.down, (step + 1) * 0.5))
         registry.set(view.arrangementScroll.across, 3.75)
         registry.set(view.rackScroll, 3.75)
@@ -213,8 +206,7 @@ it.live('the scroll is written once it stands, the rest at once; opened again, t
     )
     const reopened = yield* projectViewOf(
       yield* viewStoreOf(store, Id('project'), () => true),
-      yield* followProject(doc),
-      centres
+      yield* followProject(doc)
     )
     expect({
       panel: registry.get(reopened.panel),

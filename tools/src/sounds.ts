@@ -1,5 +1,5 @@
 /**
- * The debug samples, synthesized after the Roland TR-808's voices: only the recipes are borrowed, so the sounds are
+ * The drum samples, synthesized after the Roland TR-808's voices: only the recipes are borrowed, so the sounds are
  * ours. Every run gives the same bytes.
  */
 

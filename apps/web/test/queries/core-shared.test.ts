@@ -7,7 +7,7 @@ import { type Atom, AtomRegistry } from 'effect/reactivity'
 import * as Y from 'yjs'
 import { coreInRegistry, coreShared } from '../../src/queries/core-shared'
 import { ProjectView, projectViewOf } from '../../src/services/project-view'
-import { centres, PanelHeight, viewStoreOf } from '../../src/services/view-store'
+import { PanelHeight, viewStoreOf } from '../../src/services/view-store'
 
 const Height = coreShared('Height', PanelHeight, ProjectView, (view, get) => get(view.panel))
 
@@ -18,11 +18,7 @@ const opened = Effect.suspend(() => {
     const doc = new Y.Doc()
     createProject(doc, newWriter('test'))
     const store = yield* Effect.provide(Effect.service(KeyValueStore.KeyValueStore), KeyValueStore.layerMemory)
-    const view = yield* projectViewOf(
-      yield* viewStoreOf(store, Id('project'), () => true),
-      yield* followProject(doc),
-      centres
-    )
+    const view = yield* projectViewOf(yield* viewStoreOf(store, Id('project'), () => true), yield* followProject(doc))
     return { registry, view }
   }).pipe(Effect.provideService(AtomRegistry.AtomRegistry, registry))
 })

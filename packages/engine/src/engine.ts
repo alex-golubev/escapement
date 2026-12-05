@@ -17,8 +17,7 @@ import {
   channelCount,
   type EngineProcessorOptions,
   processorName,
-  type StopProcessor,
-  type WorkletInfo
+  type StopProcessor
 } from './protocol'
 import { type SampleStore, sampleStore } from './sample-store'
 import { lostStream } from './lost-stream'
@@ -242,11 +241,3 @@ export const startEngine = Effect.fn('startEngine')(function* (context: BaseAudi
   }
   return started
 })
-
-export const workletInfo = (node: AudioWorkletNode): Effect.Effect<WorkletInfo> =>
-  Effect.callback<WorkletInfo>((resume) => {
-    const onMessage = (event: MessageEvent<WorkletInfo>) => resume(Effect.succeed(event.data))
-    node.port.addEventListener('message', onMessage, { once: true })
-    node.port.start()
-    return Effect.sync(() => node.port.removeEventListener('message', onMessage))
-  })

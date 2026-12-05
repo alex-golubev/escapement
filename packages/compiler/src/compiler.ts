@@ -26,11 +26,8 @@ export interface SoundLibrary {
   readonly show: (hash: Sha256, status: SoundStatus) => Effect.Effect<void>
 }
 
-/**
- * Stores the sound and shows what became of it; a store its eviction stops shows nothing. The status of each sound the
- * page stores, the project's or not.
- */
-export const storeWithStatus = (
+/** Stores the sound and shows what became of it; a store its eviction stops shows nothing. */
+const storeWithStatus = (
   store: Engine['storeSample'],
   hash: Sha256,
   load: Effect.Effect<SamplePcm, SampleUnavailable>,

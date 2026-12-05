@@ -6,15 +6,12 @@ import type * as Y from 'yjs'
 import { inTimeOrNone } from './in-time'
 import { ProjectSession, type Saving } from './session'
 
-/** What the middle of the page shows, in the order of its buttons. */
-export const centres = ['arrangement', 'mixer', 'debug'] as const
+/** What the middle of the page shows. */
+export const centres = ['arrangement', 'mixer'] as const
 
 export const Centre = Schema.Literals(centres)
 
 export type Centre = typeof Centre.Type
-
-/** What the middle can show in a build: only one for development has Debug. */
-export const centresFor = (development: boolean) => centres.filter((centre) => development || centre !== 'debug')
 
 /** What the panel under the middle shows: a track, or the notes of a clip. */
 export const Shown = Schema.TaggedUnion({ Track: { track: storedId }, Notes: { clip: storedId } })

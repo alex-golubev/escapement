@@ -89,7 +89,7 @@ describe('the sampler', () => {
   })
 })
 
-describe("the debug page's drums", () => {
+describe("the test graph's drums", () => {
   const hashes = ['a1', 'b2', 'c3', 'd4'].map((byte) => Sha256(byte.repeat(32)))
   const drums = hashes.map((hash) => ({ hash }))
   /** Each drum's sound: a constant at its own level, long enough to fill the blocks a test hears. */
