@@ -37,7 +37,8 @@ html {
   --clip: #ef4444;
   --on-clip: #1f0505;
 
-  --focus: #eef1f6;
+  /* Seen, not shouting: as dark as keeps 3:1 on every ground a ring lands on but a chosen head's. */
+  --focus: #6b7180;
 
   /* What the pointer is over, lighter on whatever it stands on. */
   --over: color-mix(in srgb, var(--t-hi) 8%, transparent);
