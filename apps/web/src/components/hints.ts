@@ -1,4 +1,4 @@
-import { Boolean, Effect, Function, Option, Queue, Stream } from 'effect'
+import { Effect, Function, Option, Queue, Stream } from 'effect'
 import { Mount } from 'effect/ui'
 
 export const idleHint = 'Point at a control: this line says what it is and whose it is'
@@ -65,12 +65,9 @@ export const HintInput = Mount.makeStream('HintInput', {}, (page: HTMLElement) =
     return Effect.all([
       listen('pointerover', ({ target }) => offer(pointing(target))),
       // A finger lifted stays where it was, for its hint to be read: touch has no hover.
-      listen('pointerout', ({ relatedTarget, pointerType }) =>
-        Boolean.match(pointerType === 'touch', {
-          onTrue: Function.constVoid,
-          onFalse: () => offer(pointing(relatedTarget))
-        })
-      ),
+      listen('pointerout', ({ relatedTarget, pointerType }) => {
+        if (pointerType !== 'touch') offer(pointing(relatedTarget))
+      }),
       listen('focusin', ({ target }) => offer(focusing(target))),
       // Onto where it goes, so a Tab tells of no gap between the two.
       listen('focusout', ({ relatedTarget }) => offer(focusing(relatedTarget))),

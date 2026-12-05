@@ -1,4 +1,4 @@
-import { Boolean, Brand, Option } from 'effect'
+import { Brand, Option } from 'effect'
 import type { Frame } from '../services/engine-host'
 
 /** Whose meter it is on the board: a key of its own, not a name shown. */
@@ -51,14 +51,11 @@ export const meterBoard = (): MeterBoard => {
     readings.forEach(({ owner, overs }) => {
       // Before the page's first look, nothing; an engine new since counted from none.
       const before = Option.map(Option.fromUndefinedOr(state.seen.get(owner)), (seen) =>
-        Boolean.match(seen.engine === engine, { onTrue: () => seen.overs, onFalse: () => [0, 0] as const })
+        seen.engine === engine ? seen.overs : ([0, 0] as const)
       )
-      sides.forEach((side) =>
-        Boolean.match(
-          Option.exists(before, (counted) => counted[side] !== overs[side]),
-          { onTrue: () => void state.lit.add(lampOf(owner, side)), onFalse: () => {} }
-        )
-      )
+      sides.forEach((side) => {
+        if (Option.exists(before, (counted) => counted[side] !== overs[side])) state.lit.add(lampOf(owner, side))
+      })
     })
     state.seen = new Map(readings.map(({ owner, overs }) => [owner, { engine, overs }]))
   }

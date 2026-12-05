@@ -1,4 +1,4 @@
-import { Boolean, Effect, Option, Schema } from 'effect'
+import { Effect, Option, Schema } from 'effect'
 import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { ChevronDown } from 'lucide'
@@ -110,15 +110,12 @@ export const PanelNoDeps = Html.component({
         DoubleClicked: () => unlessHeld(() => firstView.panel)
       })
     },
-    ClickedFold: ($) =>
-      Boolean.match(holding($.model.draft), {
-        onTrue: () => $.model,
-        onFalse: () => {
-          const now = shown($.model.draft, $.reads.panel)
-          const { model, command } = placing($.model, { ...now, folded: !now.folded })
-          return $.evolve(model).run(command)
-        }
-      }),
+    ClickedFold: ($) => {
+      if (holding($.model.draft)) return $.model
+      const now = shown($.model.draft, $.reads.panel)
+      const { model, command } = placing($.model, { ...now, folded: !now.folded })
+      return $.evolve(model).run(command)
+    },
     // What the view has now, folded with the share it keeps, shows once no later placement is under way.
     PlacedPanel: ($, { placement }) =>
       $.evolve({
@@ -139,8 +136,8 @@ export const PanelNoDeps = Html.component({
             tabindex: '0',
             'aria-orientation': 'horizontal',
             'aria-label': "Panel's height",
-            'aria-valuenow': String(Boolean.match(folded, { onTrue: () => 0, onFalse: () => Math.round(share) })),
-            'aria-valuetext': Boolean.match(folded, { onTrue: () => 'Folded', onFalse: () => `${Math.round(share)}%` }),
+            'aria-valuenow': String(folded ? 0 : Math.round(share)),
+            'aria-valuetext': folded ? 'Folded' : `${Math.round(share)}%`,
             'data-held': String(holding(model.draft)),
             'data-hint': borderHint
           })
@@ -152,24 +149,17 @@ export const PanelNoDeps = Html.component({
             .attrs({
               type: 'button',
               'aria-expanded': `${!folded}` as const,
-              ...Boolean.match(folded, {
-                onTrue: () => ({
-                  'aria-label': 'Unfold the panel',
-                  'data-hint': 'Unfold the panel to the height it had'
-                }),
-                onFalse: () => ({
-                  'aria-label': 'Fold the panel',
-                  'data-hint': 'Fold the panel to this line, for the middle to have the room'
-                })
-              })
+              ...(folded
+                ? { 'aria-label': 'Unfold the panel', 'data-hint': 'Unfold the panel to the height it had' }
+                : {
+                    'aria-label': 'Fold the panel',
+                    'data-hint': 'Fold the panel to this line, for the middle to have the room'
+                  })
             })
             .on('click', PanelMessage.ClickedFold())
             .children(Icon(h, ChevronDown))
         ),
-        Boolean.match(folded, {
-          onTrue: () => null,
-          onFalse: () => h.p.class('panel__none').children("A track's devices and a clip's notes open here")
-        })
+        folded ? null : h.p.class('panel__none').children("A track's devices and a clip's notes open here")
       )
   }
 })

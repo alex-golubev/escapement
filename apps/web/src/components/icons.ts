@@ -1,4 +1,4 @@
-import { Boolean, Option, Record } from 'effect'
+import { Option, Record } from 'effect'
 import type { Html } from 'effect/ui/html'
 import type { IconNode } from 'lucide'
 
@@ -23,7 +23,7 @@ export const Icon = <M>(h: Html.H<M>, icon: IconNode, options: { readonly filled
   h.svg
     .attrs({
       viewBox: '0 0 24 24',
-      fill: Boolean.match(options.filled ?? false, { onTrue: () => 'currentColor', onFalse: () => 'none' }),
+      fill: (options.filled ?? false) ? 'currentColor' : 'none',
       stroke: 'currentColor',
       'stroke-width': '2',
       'stroke-linecap': 'round',

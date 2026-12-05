@@ -1,42 +1,27 @@
-import { Boolean, Option } from 'effect'
-
 /**
  * Writes for a frame, straight into the DOM past the view, each only on a change. Text goes into the text there: a new
  * node would change the page's tree.
  */
-export const setText = (element: HTMLElement | null, text: string) =>
-  Option.map(
-    Option.filter(Option.fromNullishOr(element), (drawn) => drawn.textContent !== text),
-    (drawn) =>
-      Option.match(
-        Option.filter(
-          Option.fromNullishOr(drawn.firstChild),
-          (child): child is Text => child instanceof Text && child === drawn.lastChild
-        ),
-        {
-          onNone: () => {
-            drawn.textContent = text
-          },
-          onSome: (written) => {
-            written.data = text
-          }
-        }
-      )
-  )
+export const setText = (element: HTMLElement | null, text: string) => {
+  if (element === null || element.textContent === text) return
+  const written = element.firstChild
+  if (written instanceof Text && written === element.lastChild) {
+    written.data = text
+  } else {
+    element.textContent = text
+  }
+}
 
-export const setStyleVar = (element: HTMLElement | null, name: string, value: string) =>
-  Option.map(
-    Option.filter(Option.fromNullishOr(element), (drawn) => drawn.style.getPropertyValue(name) !== value),
-    (drawn) => drawn.style.setProperty(name, value)
-  )
+export const setStyleVar = (element: HTMLElement | null, name: string, value: string) => {
+  if (element !== null && element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value)
+}
 
 /** A `data-` flag of the element, "true" or absent. */
-export const setFlag = (element: HTMLElement | null, name: string, on: boolean) =>
-  Option.map(
-    Option.filter(Option.fromNullishOr(element), (drawn) => drawn.hasAttribute(name) !== on),
-    (drawn) =>
-      Boolean.match(on, {
-        onTrue: () => drawn.setAttribute(name, 'true'),
-        onFalse: () => drawn.removeAttribute(name)
-      })
-  )
+export const setFlag = (element: HTMLElement | null, name: string, on: boolean) => {
+  if (element === null || element.hasAttribute(name) === on) return
+  if (on) {
+    element.setAttribute(name, 'true')
+  } else {
+    element.removeAttribute(name)
+  }
+}

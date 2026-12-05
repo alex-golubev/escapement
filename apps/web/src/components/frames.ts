@@ -1,6 +1,6 @@
 import type { Heard } from '@escapement/engine'
 import { defaultTempo } from '@escapement/engine-description'
-import { Boolean, Context, Effect, FiberHandle, Layer, Option, type Scope } from 'effect'
+import { Context, Effect, FiberHandle, Layer, Option, type Scope } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
 import { Mount } from 'effect/ui'
 import { HtmlSubscription } from 'effect/ui/html'
@@ -59,10 +59,7 @@ export const makeFrames = (
     const read = () =>
       Option.getOrUndefined(
         Option.map(Option.fromUndefinedOr(source.frame()), (frame) =>
-          Boolean.match(registry.get(source.measuring) === 'on', {
-            onTrue: () => frame,
-            onFalse: () => ({ ...frame, dspLoad: undefined })
-          })
+          registry.get(source.measuring) === 'on' ? frame : { ...frame, dspLoad: undefined }
         )
       )
     const loop = Effect.acquireUseRelease(
@@ -78,7 +75,7 @@ export const makeFrames = (
     const follow = (state: EngineState) => {
       const ready = EngineState.$is('Ready')(state)
       // Nothing in its place stops the loop; a loop running goes on.
-      run(Boolean.match(ready, { onTrue: () => loop, onFalse: () => Effect.void }), { onlyIfMissing: ready })
+      run(ready ? loop : Effect.void, { onlyIfMissing: ready })
     }
     yield* Effect.acquireRelease(
       Effect.sync(() => registry.subscribe(source.state, follow, { immediate: true })),

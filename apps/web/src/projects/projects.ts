@@ -1,5 +1,5 @@
 import { type Id, newId, newWriter, storedId } from '@escapement/model'
-import { Array, Boolean, DateTime, Effect, Layer, Match, Option, Schema, String } from 'effect'
+import { Array, DateTime, Effect, Layer, Match, Option, Schema, String } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html, HtmlCommand } from 'effect/ui/html'
@@ -104,9 +104,7 @@ export class RenameProject extends Command.Service<RenameProject>()('projects/Re
   optimistic: ({ id, name }) => [
     ListProjects.patch(
       {},
-      Array.map((project) =>
-        Boolean.match(project.id === id, { onTrue: () => ({ ...project, name }), onFalse: () => project })
-      )
+      Array.map((project) => (project.id === id ? { ...project, name } : project))
     )
   ]
 }) {
@@ -223,10 +221,7 @@ const rowItems = [
 const renameKey =
   ({ id, name }: ListedProject) =>
   ({ key }: { readonly key: string }) =>
-    Boolean.match(key === 'F2', {
-      onTrue: () => ProjectsMessage.RequestedRename({ id, name }),
-      onFalse: () => undefined
-    })
+    key === 'F2' ? ProjectsMessage.RequestedRename({ id, name }) : undefined
 
 const openedAt = (opened: DateTime.Utc) =>
   DateTime.formatLocal(opened, { locale: 'en', dateStyle: 'medium', timeStyle: 'short' })
@@ -298,10 +293,7 @@ const Row = ProjectsDef.fragment((h, project: ListedProject, model: ProjectsMode
                           'keydown',
                           // Escape that ends an input method's composing only drops what it composed.
                           ({ key, composing }) =>
-                            Boolean.match(key === 'Escape' && !composing, {
-                              onTrue: () => ProjectsMessage.PressedEscapeInNameField(),
-                              onFalse: () => undefined
-                            }),
+                            key === 'Escape' && !composing ? ProjectsMessage.PressedEscapeInNameField() : undefined,
                           { preventDefault: true }
                         )
                         // The browser's own menu, to cut and paste: the row's would take the focus and keep the name.
@@ -402,8 +394,7 @@ export const ProjectsNoDeps = ProjectsDef.make({
     BlurredNameField: ($) => $.run(CheckWindowFocus.make()),
     // Leaving the field for another place on the page keeps what was typed, as Enter does, and the focus stays where it
     // went; leaving it for another window keeps the field, to come back to.
-    CheckedWindowFocus: ($, message) =>
-      Boolean.match(message.focused, { onTrue: () => named($, message), onFalse: () => $.model }),
+    CheckedWindowFocus: ($, message) => (message.focused ? named($, message) : $.model),
     PressedEscapeInNameField: ($) =>
       Option.match($.model.renaming, {
         onNone: () => $.model,
