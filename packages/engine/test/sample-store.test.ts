@@ -1,5 +1,5 @@
 import { Sha256 } from '@escapement/engine-description'
-import { Boolean, Deferred, Effect, Exit, Fiber, Match, Option, Scope } from 'effect'
+import { Deferred, Effect, Exit, Fiber, Match, Scope } from 'effect'
 import { describe, expect, it, vi } from '@effect/vitest'
 import { BuildThreadError } from '../src/errors'
 import { answered } from '../src/ping'
@@ -47,10 +47,7 @@ const buildThread = (answer?: (sound: StoreSample) => FromBuildThread) =>
           EvictSample: receive,
           StoreSample: (sound) => {
             receive(sound)
-            Option.match(Option.fromUndefinedOr(answer), {
-              onNone: () => {},
-              onSome: (answering) => thread.postMessage(answering(sound))
-            })
+            if (answer !== undefined) thread.postMessage(answer(sound))
           }
         })
       )
@@ -265,10 +262,9 @@ describe('the sounds the engine has', { timeout: quick }, () => {
         Effect.gen(function* () {
           const { page, received } = yield* buildThread(
             ({ id }): FromBuildThread =>
-              Boolean.match(id === 1 && messages === 1, {
-                onTrue: () => ({ _tag: 'SampleRefused', id, reason: 'InvalidValue' }),
-                onFalse: () => ({ _tag: 'SampleStored', id })
-              })
+              id === 1 && messages === 1
+                ? { _tag: 'SampleRefused', id, reason: 'InvalidValue' }
+                : { _tag: 'SampleStored', id }
           )
           const { store } = yield* sampleStore(page, Effect.never)
           const failed = yield* Effect.exit(store(kick, first))

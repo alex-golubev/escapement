@@ -7,7 +7,7 @@ import {
   Tick,
   ticksPerQuarter
 } from '@escapement/engine-description'
-import { Boolean, Option, Struct } from 'effect'
+import { Option, Struct } from 'effect'
 import { Command, LoopTicks, PageNote } from '../src/commands'
 import { DeviceEdit } from '../src/device-edits'
 import {
@@ -52,10 +52,7 @@ export const isOn = (steps: Steps, step: GridStep) => steps.some(isStep(step))
 
 /** On if it was off, off if it was on. */
 export const toggledStep = (steps: Steps, step: GridStep): Steps =>
-  Boolean.match(isOn(steps, step), {
-    onTrue: () => steps.filter((on) => !isStep(step)(on)),
-    onFalse: () => [...steps, step]
-  })
+  isOn(steps, step) ? steps.filter((on) => !isStep(step)(on)) : [...steps, step]
 
 /** The last node of its kind made, removed or not. */
 interface Made {
@@ -120,8 +117,7 @@ const hasFilter = (graph: TestGraph) => Option.isSome(liveNode(graph.filter))
 const liveDrums = (graph: TestGraph) => liveOf(graph.drums)
 
 /** `items` where `present`, none otherwise. */
-const onlyIf = <A>(present: boolean, items: () => ReadonlyArray<A>): ReadonlyArray<A> =>
-  Boolean.match(present, { onTrue: items, onFalse: () => [] })
+const onlyIf = <A>(present: boolean, items: () => ReadonlyArray<A>): ReadonlyArray<A> => (present ? items() : [])
 
 /**
  * `first`, then `next` made on the graph `first` leaves: one transaction, and every sound either stores or evicts. A list
@@ -173,13 +169,11 @@ const takeHandles = (
   handles: HandleTable<NodeHandle>,
   count: number
 ): Option.Option<readonly [ReadonlyArray<NodeHandle>, HandleTable<NodeHandle>]> =>
-  Boolean.match(count === 0, {
-    onTrue: () => Option.some([[], handles] as const),
-    onFalse: () =>
-      Option.flatMap(takeHandle(handles), ([node, rest]) =>
+  count === 0
+    ? Option.some([[], handles] as const)
+    : Option.flatMap(takeHandle(handles), ([node, rest]) =>
         Option.map(takeHandles(rest, count - 1), ([nodes, last]) => [[node, ...nodes], last] as const)
       )
-  })
 
 /** Nodes in free cells, with the insert made first if need be; none if `present`, or too few cells are free. */
 const add = (
@@ -188,15 +182,13 @@ const add = (
   count: number,
   change: (nodes: ReadonlyArray<NodeHandle>, insert: NodeHandle, graph: TestGraph) => TestGraphChange
 ): Option.Option<TestGraphChange> =>
-  Boolean.match(present, {
-    onTrue: () => Option.none(),
-    onFalse: () =>
-      Option.flatMap(withInsert(graph), ([insert, made]) =>
+  present
+    ? Option.none()
+    : Option.flatMap(withInsert(graph), ([insert, made]) =>
         Option.map(takeHandles(made.graph.handles, count), ([nodes, handles]) =>
           followedBy(made, change(nodes, insert, { ...made.graph, handles }))
         )
       )
-  })
 
 /** Into the insert. */
 export const addTone = (graph: TestGraph, values: ParamValues<typeof plugins.tone> = {}) =>
@@ -281,10 +273,7 @@ const connectingDrums = (graph: TestGraph, connected: boolean): Option.Option<Te
         graph: { ...graph, drums: { ...drums, connected } },
         transaction: {
           edits: drums.nodes.map((from) =>
-            Boolean.match(connected, {
-              onTrue: () => DeviceEdit.Connect({ from, to: insert }),
-              onFalse: () => DeviceEdit.Disconnect({ from, to: insert })
-            })
+            connected ? DeviceEdit.Connect({ from, to: insert }) : DeviceEdit.Disconnect({ from, to: insert })
           )
         }
       })

@@ -1,5 +1,5 @@
 import { expect, it } from '@effect/vitest'
-import { Boolean, Effect, Fiber } from 'effect'
+import { Effect, Fiber } from 'effect'
 import { type Answering, answered } from '../src/ping'
 import type { Ping } from '../src/protocol'
 
@@ -16,15 +16,13 @@ const thread = (hangs: boolean) => {
       listeners.delete(listener)
       target.removeEventListener(type, listener as EventListener)
     },
-    postMessage: (_: Ping) =>
-      Boolean.match(hangs, {
-        onTrue: () => {},
-        onFalse: () =>
-          queueMicrotask(() => {
-            target.dispatchEvent(new MessageEvent('message', { data: { _tag: 'SampleStored', id: 1 } }))
-            target.dispatchEvent(new MessageEvent('message', { data: { _tag: 'Pong' } }))
-          })
+    postMessage: (_: Ping) => {
+      if (hangs) return
+      queueMicrotask(() => {
+        target.dispatchEvent(new MessageEvent('message', { data: { _tag: 'SampleStored', id: 1 } }))
+        target.dispatchEvent(new MessageEvent('message', { data: { _tag: 'Pong' } }))
       })
+    }
   }
   return { answering, listeners: () => listeners.size }
 }

@@ -33,7 +33,7 @@ import {
   toggledSolo,
   trimClip
 } from '@escapement/model'
-import { Arbitrary, Array, Boolean, Config, Effect, Match, Option, Order, Schema } from 'effect'
+import { Arbitrary, Array, Config, Effect, Match, Option, Order, Schema } from 'effect'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import { it } from '@effect/vitest'
 import * as Y from 'yjs'
@@ -140,11 +140,9 @@ const mapOf = (fields: Record<string, unknown>) => new Y.Map<unknown>(Object.ent
 
 /** A sampler playing the sound, or a synth: only a synth has a parameter of its own to set or hold. */
 const instrumentOf = (hash: Sha256, synth: boolean) =>
-  Boolean.match(synth, {
-    onTrue: () => mapOf({ plugin: plugin(plugins.synth), on: true, params: mapOf({}), samples: mapOf({}) }),
-    onFalse: () =>
-      mapOf({ plugin: plugin(plugins.sampler), on: true, params: mapOf({}), samples: mapOf({ sample: hash }) })
-  })
+  synth
+    ? mapOf({ plugin: plugin(plugins.synth), on: true, params: mapOf({}), samples: mapOf({}) })
+    : mapOf({ plugin: plugin(plugins.sampler), on: true, params: mapOf({}), samples: mapOf({ sample: hash }) })
 
 const trackOf = (hash: Sha256, at: number, synth: boolean) =>
   mapOf({ name: 'Drum', order: ordered(at), deleted: false, mute: false, instrument: instrumentOf(hash, synth) })
@@ -243,9 +241,13 @@ const applied = (
   const pattern = (n: number) => Option.map(picked(patterns, n), ({ id }) => id)
   const slot = (n: number) => Option.map(picked(master.slots, n), ({ id }) => id)
   const gone = (map: Y.Map<unknown>, id: Id, remove: boolean) =>
-    doc.transact(() =>
-      Boolean.match(remove, { onTrue: () => map.delete(id), onFalse: () => void mapIn(map, id).set('deleted', true) })
-    )
+    doc.transact(() => {
+      if (remove) {
+        map.delete(id)
+      } else {
+        mapIn(map, id).set('deleted', true)
+      }
+    })
   return Match.valueTags(edit, {
     // Off if a note starts on the step, whatever its key; on otherwise.
     ToggleNote: (edit) =>
@@ -288,10 +290,7 @@ const applied = (
       }),
     DeleteTrack: (edit) =>
       Option.map(track(edit.track), (id) =>
-        Boolean.match(edit.remove, {
-          onTrue: () => gone(doc.getMap('tracks'), id, true),
-          onFalse: () => deleteTrack(doc, by, id)
-        })
+        edit.remove ? gone(doc.getMap('tracks'), id, true) : deleteTrack(doc, by, id)
       ),
     // As an undo of the deletion writes it.
     RestoreTrack: (edit) =>

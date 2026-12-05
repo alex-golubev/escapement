@@ -62,7 +62,7 @@ import {
   toggledSolo,
   trimClip
 } from '@escapement/model'
-import { Array, Boolean, Deferred, Effect, Exit, Fiber, Option, Order } from 'effect'
+import { Array, Deferred, Effect, Exit, Fiber, Option, Order } from 'effect'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import { describe, expect, it, vi } from '@effect/vitest'
 import * as Y from 'yjs'
@@ -193,10 +193,7 @@ const compiled = (
   putFilterOnMaster(doc)
   const { clips, master } = readProject(doc).value
   const bug = new Error('The ring took a message it should not have')
-  const send = Boolean.match(broken, {
-    onTrue: () => vi.fn<Send>().mockThrow(bug),
-    onFalse: () => vi.fn<Send>(() => true)
-  })
+  const send = broken ? vi.fn<Send>().mockThrow(bug) : vi.fn<Send>(() => true)
   const stored = vi.fn<(hash: Sha256) => void>()
   const evictSample = vi.fn<(hash: Sha256) => boolean>(() => true)
   const shown = vi.fn<(hash: Sha256, status: SoundStatus['_tag']) => void>()

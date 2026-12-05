@@ -20,7 +20,7 @@ import {
   setTempo,
   stepTicks
 } from '@escapement/model'
-import { Boolean, Cause, Effect, Equal, Layer, Logger, Option, type Scope } from 'effect'
+import { Cause, Effect, Equal, Layer, Logger, Option, type Scope } from 'effect'
 import { SecureRandom } from 'effect/crypto'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import * as encoding from 'lib0/encoding'
@@ -51,16 +51,16 @@ const toggle = (doc: Y.Doc, step: number) => {
   const [clip] = clips
   const tick = step * stepTicks
   const on = patterns.flatMap(({ notes }) => notes).filter((note) => note.tick === tick)
-  Boolean.match(on.length === 0, {
-    onTrue: () => addNote(doc, by, clip.id, { tick: Tick(tick), key: defaultNote.key, length: defaultNote.length }),
-    onFalse: () =>
-      eraseNotes(
-        doc,
-        by,
-        clip.id,
-        on.map(({ id }) => id)
-      )
-  })
+  if (on.length === 0) {
+    addNote(doc, by, clip.id, { tick: Tick(tick), key: defaultNote.key, length: defaultNote.length })
+  } else {
+    eraseNotes(
+      doc,
+      by,
+      clip.id,
+      on.map(({ id }) => id)
+    )
+  }
 }
 
 /** Run with the browser's channels between tabs: Node has `BroadcastChannel` too. */
@@ -444,7 +444,7 @@ const presenceOf = (
   encoding.writeVarUint(message, presenceMessage)
   const update = encoding.createEncoder()
   // Broken: one entry more than it holds, cut short after its client.
-  const cutShort = Boolean.match(broken, { onTrue: () => [1], onFalse: () => [] })
+  const cutShort = broken ? [1] : []
   encoding.writeVarUint(update, entries.length + cutShort.length)
   entries.forEach(([client, clock, state]) => {
     encoding.writeVarUint(update, client)
