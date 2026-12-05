@@ -1,5 +1,5 @@
 import type { Sha256 } from '@escapement/engine-description'
-import { Array, Boolean, Data, Deferred, Effect, FiberSet, Match, Option } from 'effect'
+import { Array, Data, Deferred, Effect, FiberSet, Match, Option } from 'effect'
 import type { BuildThreadError } from './errors'
 import type { EvictSample, FromBuildThread, SampleMessage, StoreSample } from './protocol'
 import { type SamplePcm, SampleRefused, type SampleUnavailable } from './samples'
@@ -13,8 +13,7 @@ export interface BuildThreadPort {
 
 const isHandedOver = ({ buffer }: Float32Array) => buffer instanceof ArrayBuffer && buffer.detached
 
-const problemIf = (found: boolean, problem: string) =>
-  Boolean.match(found, { onTrue: () => Option.some(problem), onFalse: () => Option.none<string>() })
+const problemIf = (found: boolean, problem: string) => (found ? Option.some(problem) : Option.none<string>())
 
 /** What no sound can be, if the sound is that; the engine counts frames in 32 bits. */
 const malformed = ({ channels }: SamplePcm): Option.Option<string> =>
@@ -107,28 +106,19 @@ export const sampleStore = Effect.fnUntraced(function* (
   const isKept = (hash: Sha256, answered: Answer) => kept.get(hash)?.answered === answered
 
   /** Unless something newer took its place. */
-  const forget = (hash: Sha256, answered: Answer) =>
-    Boolean.match(isKept(hash, answered), {
-      onTrue: () => {
-        kept.delete(hash)
-      },
-      onFalse: () => {}
-    })
+  const forget = (hash: Sha256, answered: Answer) => {
+    if (isKept(hash, answered)) kept.delete(hash)
+  }
 
   /** Ends the wait for the sound a message was about, unless it was evicted since. */
-  const answer = (id: number, result: (hash: Sha256) => Effect.Effect<void, SampleRefused>) =>
-    Option.match(
-      Option.flatMap(Option.fromUndefinedOr(sent.get(id)), (hash) =>
-        Option.map(Option.fromUndefinedOr(kept.get(hash)), ({ answered }) => ({ hash, answered }))
-      ),
-      {
-        onNone: () => {},
-        onSome: ({ hash, answered }) => {
-          sent.delete(id)
-          Deferred.doneUnsafe(answered, result(hash))
-        }
-      }
-    )
+  const answer = (id: number, result: (hash: Sha256) => Effect.Effect<void, SampleRefused>) => {
+    const hash = sent.get(id)
+    if (hash === undefined) return
+    const waiting = kept.get(hash)
+    if (waiting === undefined) return
+    sent.delete(id)
+    Deferred.doneUnsafe(waiting.answered, result(hash))
+  }
 
   const onMessage = ({ data }: MessageEvent<FromBuildThread>) =>
     Match.valueTags(data, {
@@ -148,21 +138,18 @@ export const sampleStore = Effect.fnUntraced(function* (
     Effect.suspend(() =>
       Option.match(malformed(sound), {
         onSome: (problem) => Effect.die(new Error(problem)),
-        onNone: () =>
-          Boolean.match(isKept(hash, answered), {
-            // Evicted as the load ended.
-            onFalse: () => Effect.void,
-            onTrue: () => {
-              const id = state.next
-              state.next = id + 1
-              const { channels, transfer } = handedOver(sound.channels)
-              const message: StoreSample = { _tag: 'StoreSample', id, hash, sampleRate: sound.sampleRate, channels }
-              worker.postMessage(message, transfer)
-              kept.set(hash, Kept.Sent({ answered, id }))
-              sent.set(id, hash)
-              return Effect.void
-            }
-          })
+        onNone: () => {
+          // Evicted as the load ended.
+          if (!isKept(hash, answered)) return Effect.void
+          const id = state.next
+          state.next = id + 1
+          const { channels, transfer } = handedOver(sound.channels)
+          const message: StoreSample = { _tag: 'StoreSample', id, hash, sampleRate: sound.sampleRate, channels }
+          worker.postMessage(message, transfer)
+          kept.set(hash, Kept.Sent({ answered, id }))
+          sent.set(id, hash)
+          return Effect.void
+        }
       })
     )
 
@@ -181,23 +168,19 @@ export const sampleStore = Effect.fnUntraced(function* (
     )
 
   const store: SampleStore['store'] = (hash, load) =>
-    Effect.suspend(() =>
-      Boolean.match(state.open, {
-        onFalse: () => Effect.interrupt,
-        onTrue: () => {
-          const answered = Option.match(Option.fromUndefinedOr(kept.get(hash)), {
-            onSome: ({ answered }) => answered,
-            onNone: () => {
-              const answered: Answer = Deferred.makeUnsafe()
-              kept.set(hash, Kept.Loading({ answered }))
-              runLoad(loadAndSend(hash, answered, load))
-              return answered
-            }
-          })
-          return Effect.raceFirst(Deferred.await(answered), failure)
+    Effect.suspend(() => {
+      if (!state.open) return Effect.interrupt
+      const answered = Option.match(Option.fromUndefinedOr(kept.get(hash)), {
+        onSome: ({ answered }) => answered,
+        onNone: () => {
+          const answered: Answer = Deferred.makeUnsafe()
+          kept.set(hash, Kept.Loading({ answered }))
+          runLoad(loadAndSend(hash, answered, load))
+          return answered
         }
       })
-    )
+      return Effect.raceFirst(Deferred.await(answered), failure)
+    })
 
   const evict: SampleStore['evict'] = (hash) =>
     Option.match(Option.fromUndefinedOr(kept.get(hash)), {

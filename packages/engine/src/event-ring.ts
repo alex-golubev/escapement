@@ -1,4 +1,4 @@
-import { Boolean, type Duration, Effect, Option, Ref, Stream } from 'effect'
+import { type Duration, Effect, Option, Ref, Stream } from 'effect'
 import { RingBuffer } from 'ringbuf.js'
 import { decodeEvent, type EngineEvent } from './events'
 import { sizePrefixBytes } from './framing'
@@ -49,10 +49,7 @@ export const eventStream = (storage: SharedArrayBuffer, interval = defaultInterv
     const claim = Effect.acquireRelease(
       Ref.getAndSet(listening, true).pipe(
         Effect.flatMap((taken) =>
-          Boolean.match(taken, {
-            onTrue: () => Effect.die(new Error("The engine's events already have a listener")),
-            onFalse: () => Effect.void
-          })
+          taken ? Effect.die(new Error("The engine's events already have a listener")) : Effect.void
         )
       ),
       () => Ref.set(listening, false)

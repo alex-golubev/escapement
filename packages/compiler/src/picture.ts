@@ -32,7 +32,7 @@ import {
   type ProjectAtoms,
   trackStrip
 } from '@escapement/model'
-import { Array, Boolean, Data, Number, Option, Predicate, Record, Schema } from 'effect'
+import { Array, Data, Number, Option, Predicate, Record, Schema } from 'effect'
 import { Atom } from 'effect/reactivity'
 
 // By their kind, so no document ID can take another's node: a track keyed `master`, or a track and a slot with one ID.
@@ -345,12 +345,7 @@ export const pictureOf = (
   const played = playedOf(project)
   /** The notes of a pattern a clip plays on a track: none while it doesn't sound. Keyed by the pair, as equal. */
   const notesPlayed = Atom.family(([track, pattern]: readonly [track: Id, pattern: Id]) =>
-    byContent((get) =>
-      Boolean.match(get(sounding).includes(track), {
-        onTrue: () => notesOn(track, get(project.notes(pattern))),
-        onFalse: () => []
-      })
-    )
+    byContent((get) => (get(sounding).includes(track) ? notesOn(track, get(project.notes(pattern))) : []))
   )
   // Two clips of one pattern on one track make one key, and one pattern in the engine.
   const patterns = byContent((get) =>
@@ -362,18 +357,13 @@ export const pictureOf = (
   )
   const clips = byContent((get) => get(played).clips.map(pictureClip))
   const loop = byContent((get) => LoopTicks(get(played).end))
-  const heardAuditions = byContent(
-    (get): ReadonlyArray<PictureAudition> =>
-      Boolean.match(get(playing), {
-        onTrue: () => [],
-        onFalse: () => {
-          const into = new Set(get(sounding))
-          return get(auditions)
-            .filter(({ track }) => into.has(track))
-            .map(({ track, key, velocity, press }) => ({ node: trackNode(track), key, velocity, press }))
-        }
-      })
-  )
+  const heardAuditions = byContent((get): ReadonlyArray<PictureAudition> => {
+    if (get(playing)) return []
+    const into = new Set(get(sounding))
+    return get(auditions)
+      .filter(({ track }) => into.has(track))
+      .map(({ track, key, velocity, press }) => ({ node: trackNode(track), key, velocity, press }))
+  })
   const mastering = byContent((get) => {
     const { strip: values, slots }: Master = get(project.master)
     return masterChain(values, get(heldAt(masterFaderNode)), slots, get(slotsHeld))

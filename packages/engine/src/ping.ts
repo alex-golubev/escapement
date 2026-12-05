@@ -1,4 +1,4 @@
-import { Boolean, Effect, Predicate } from 'effect'
+import { Effect, Predicate } from 'effect'
 import type { Ping } from './protocol'
 
 const ping: Ping = { _tag: 'Ping' }
@@ -16,14 +16,12 @@ export interface Answering {
 export const answered = (thread: Answering): Effect.Effect<void> =>
   Effect.callback<void>((resume) => {
     // Other messages share the channel.
-    const onMessage = ({ data }: MessageEvent) =>
-      Boolean.match(Predicate.isTagged(data, 'Pong'), {
-        onFalse: () => {},
-        onTrue: () => {
-          thread.removeEventListener('message', onMessage)
-          resume(Effect.void)
-        }
-      })
+    const onMessage = ({ data }: MessageEvent) => {
+      if (Predicate.isTagged(data, 'Pong')) {
+        thread.removeEventListener('message', onMessage)
+        resume(Effect.void)
+      }
+    }
     thread.addEventListener('message', onMessage)
     thread.start?.()
     thread.postMessage(ping)

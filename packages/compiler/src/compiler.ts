@@ -1,7 +1,7 @@
 import type { BuildThreadError, Engine, NodeHandle, Rejection, SamplePcm, SampleUnavailable } from '@escapement/engine'
 import type { Sha256 } from '@escapement/engine-description'
 import type { Id, ProjectAtoms } from '@escapement/model'
-import { Array, Boolean, Data, Deferred, Effect, Fiber, FiberMap, FiberSet, Option } from 'effect'
+import { Array, Data, Deferred, Effect, Fiber, FiberMap, FiberSet, Option } from 'effect'
 import { type Atom, AtomRegistry } from 'effect/reactivity'
 import { type Built, changeTo, isEmpty, nothingBuilt, rebuildTo } from './changes'
 import { type Client, type Picture, pictureOf, soundsOf } from './picture'
@@ -120,12 +120,13 @@ export const compile = Effect.fnUntraced(function* (
       hash,
       stored.pipe(
         Effect.tap((status) =>
-          Effect.sync(() =>
-            Boolean.match(SoundStatus.$is('Stored')(status), {
-              onTrue: () => failed.delete(hash),
-              onFalse: () => failed.add(hash)
-            })
-          )
+          Effect.sync(() => {
+            if (SoundStatus.$is('Stored')(status)) {
+              failed.delete(hash)
+            } else {
+              failed.add(hash)
+            }
+          })
         ),
         Effect.asVoid
       )
@@ -142,38 +143,22 @@ export const compile = Effect.fnUntraced(function* (
       .filter((hash) => !sounds.includes(hash))
       .forEach((hash) => {
         failed.delete(hash)
-        Boolean.match(engine.evictSample(hash), {
-          onTrue: () => run(hash, library.show(hash, SoundStatus.Evicted())),
-          onFalse: () => {}
-        })
+        if (engine.evictSample(hash)) run(hash, library.show(hash, SoundStatus.Evicted()))
       })
   }
 
   /** Sends what the engine lacks of the picture, unless it doesn't run and has had its first build. */
-  const catchUp = (): boolean =>
-    Boolean.match(state.sent && !registry.get(engine.running), {
-      onTrue: () => true,
-      onFalse: () => {
-        const next = registry.get(picture)
-        const { transaction, built } = Boolean.match(state.rebuild, {
-          onTrue: () => rebuildTo(state.built, next),
-          onFalse: () => changeTo(state.built, next)
-        })
-        return Boolean.match(isEmpty(transaction) || engine.send(transaction), {
-          onFalse: () => false,
-          onTrue: () => {
-            state.before = Boolean.match(built.epoch === state.built.epoch, {
-              onTrue: () => state.before,
-              onFalse: () => state.built
-            })
-            state.built = built
-            state.sent = true
-            state.rebuild = false
-            return true
-          }
-        })
-      }
-    })
+  const catchUp = (): boolean => {
+    if (state.sent && !registry.get(engine.running)) return true
+    const next = registry.get(picture)
+    const { transaction, built } = state.rebuild ? rebuildTo(state.built, next) : changeTo(state.built, next)
+    if (!(isEmpty(transaction) || engine.send(transaction))) return false
+    state.before = built.epoch === state.built.epoch ? state.before : state.built
+    state.built = built
+    state.sent = true
+    state.rebuild = false
+    return true
+  }
 
   yield* Effect.acquireRelease(
     Effect.sync(() => [

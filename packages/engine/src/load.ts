@@ -19,21 +19,16 @@ export const dspLoadReader = (clock: SharedArrayBuffer, sampleRate: number) => {
   return {
     read: (telemetry: Telemetry | undefined, underruns: number): Option.Option<DspLoad> => {
       // While the clock runs, the board counts the burst under way.
-      Option.map(
-        Option.filter(
-          Option.fromUndefinedOr(telemetry),
-          ({ load }) => Atomics.load(words, timeWord) === 0 && load.blocks > 0 && load.burst !== last.burst
-        ),
-        ({ load }) => {
-          last.load = Option.some({
-            share: load.busy / load.blocks / budget,
-            longest: load.longest / budget,
-            broke: Option.exists(last.underruns, (before) => underruns > before)
-          })
-          last.underruns = Option.some(underruns)
-          last.burst = load.burst
-        }
-      )
+      const load = telemetry?.load
+      if (load !== undefined && Atomics.load(words, timeWord) === 0 && load.blocks > 0 && load.burst !== last.burst) {
+        last.load = Option.some({
+          share: load.busy / load.blocks / budget,
+          longest: load.longest / budget,
+          broke: Option.exists(last.underruns, (before) => underruns > before)
+        })
+        last.underruns = Option.some(underruns)
+        last.burst = load.burst
+      }
       return last.load
     },
     /** Measuring stopped: what it measured is no longer news, nor are the breaks since. */

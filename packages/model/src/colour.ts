@@ -1,4 +1,4 @@
-import { Array, Boolean, Brand, Option, Schema } from 'effect'
+import { Array, Brand, Option, Schema } from 'effect'
 
 /** A colour as a project holds it: `#rrggbb`, in lower case. Every shade drawn of it comes from it alone. */
 export type Colour = Brand.Branded<string, 'Colour'>
@@ -41,8 +41,5 @@ const colourAfter = (colour: Option.Option<Colour>): Colour => {
 /** The palette's colour after `after`'s, or the one after that where it is `beside`'s: like neither neighbour's. */
 export const colourBetween = (after: Option.Option<Colour>, beside: Option.Option<Colour>): Colour => {
   const next = colourAfter(after)
-  return Boolean.match(Option.contains(beside, next), {
-    onTrue: () => colourAfter(Option.some(next)),
-    onFalse: () => next
-  })
+  return Option.contains(beside, next) ? colourAfter(Option.some(next)) : next
 }

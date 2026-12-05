@@ -1,4 +1,4 @@
-import { Array, Boolean, Number, Option, Record } from 'effect'
+import { Array, Number, Option, Record } from 'effect'
 import { plugins, type scales, silenceBelow, strip, type units } from './catalog/descriptions'
 import type { Sha256 } from './sounds'
 
@@ -48,10 +48,7 @@ const inRange = ({ min, max }: Range) => ({ minimum: min, maximum: max })
 
 /** The nearest number in the range, and of a whole one, the nearest whole number. */
 export const nearestIn = (range: Range, value: number) =>
-  Number.clamp(
-    Boolean.match(range.whole === true, { onTrue: () => Math.round(value), onFalse: () => value }),
-    inRange(range)
-  )
+  Number.clamp(range.whole === true ? Math.round(value) : value, inRange(range))
 
 /** What a knob needs of any parameter, whichever units and scales the descriptions use today. */
 interface Knob extends Range {
@@ -158,16 +155,13 @@ const toTenth = (value: number) => parseFloat(value.toFixed(1))
 
 /** A number of small units, such as hertz: in them, as `small` writes it, below a thousand, then in thousands. */
 const inThousands = (small: string, large: string, written: (value: number) => number) => (value: number) =>
-  Boolean.match(Math.round(value) < 1000, {
-    onTrue: () => `${written(value)} ${small}`,
-    onFalse: () => `${toTenth(value / 1000)} ${large}`
-  })
+  Math.round(value) < 1000 ? `${written(value)} ${small}` : `${toTenth(value / 1000)} ${large}`
 
 const hertzText = inThousands('Hz', 'kHz', Math.round)
 
 /** Below 10 ms to a tenth, so a delay of a few samples doesn't read as none. */
 const millisecondsText = inThousands('ms', 's', (milliseconds) =>
-  Boolean.match(milliseconds < 10, { onTrue: () => toTenth(milliseconds), onFalse: () => Math.round(milliseconds) })
+  milliseconds < 10 ? toTenth(milliseconds) : Math.round(milliseconds)
 )
 
 /** How far a pan is to a side, in whole percent; none where it rounds to the centre. */
@@ -184,8 +178,7 @@ const unitText: UnitTexts = {
   pan: (pan) =>
     Option.match(panSide(pan), {
       onNone: () => 'center',
-      onSome: ({ percent, left }) =>
-        `${percent}% ${Boolean.match(left, { onTrue: () => 'left', onFalse: () => 'right' })}`
+      onSome: ({ percent, left }) => `${percent}% ${left ? 'left' : 'right'}`
     }),
   gain: (gain) => gainText(gain),
   semitones: (semitones) => `${wholes(semitones)} st`,
@@ -200,7 +193,7 @@ const shortText: UnitTexts = {
   pan: (pan) =>
     Option.match(panSide(pan), {
       onNone: () => 'C',
-      onSome: ({ percent, left }) => `${Boolean.match(left, { onTrue: () => 'L', onFalse: () => 'R' })}${percent}`
+      onSome: ({ percent, left }) => `${left ? 'L' : 'R'}${percent}`
     })
 }
 

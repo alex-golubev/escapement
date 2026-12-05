@@ -1,4 +1,4 @@
-import { Boolean, Brand, HashMap, HashSet, Option } from 'effect'
+import { Brand, HashMap, HashSet, Option } from 'effect'
 
 /** A node's cell from 1 in the low 16 bits, the cell's generation above. */
 export type NodeHandle = Brand.Branded<number, 'NodeHandle'>
@@ -71,15 +71,13 @@ const nextGeneration = (generation: number) => (generation + 1) & 0xffff
 export const releaseHandle = <H extends number>(table: HandleTable<H>, handle: H): HandleTable<H> => {
   const cell = handle & maxCell
   const out = HashSet.has(table.taken, cell) && generationOf(table, cell) === handle >>> 16
-  return Boolean.match(out, {
-    onFalse: () => table,
-    onTrue: () => ({
-      ...table,
-      generations: HashMap.set(table.generations, cell, nextGeneration(generationOf(table, cell))),
-      taken: HashSet.remove(table.taken, cell),
-      free: { cell, rest: table.free }
-    })
-  })
+  if (!out) return table
+  return {
+    ...table,
+    generations: HashMap.set(table.generations, cell, nextGeneration(generationOf(table, cell))),
+    taken: HashSet.remove(table.taken, cell),
+    free: { cell, rest: table.free }
+  }
 }
 
 /** As a reset leaves it: every cell free, the lowest first, each one taken in its next generation. */

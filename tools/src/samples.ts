@@ -2,7 +2,7 @@
  * Writes the drum samples and their manifest into `samples/`. Run only to change a sound: the files are the truth,
  * and projects refer to a sample by its hash, so the output says which hashes changed.
  */
-import { Array, Boolean, Console, DateTime, Effect, FileSystem, Option, Schema } from 'effect'
+import { Array, Console, DateTime, Effect, FileSystem, Option, Schema } from 'effect'
 import { sha256Hex } from './hash.ts'
 import { SampleManifest } from './sample-manifest.ts'
 import {
@@ -43,7 +43,7 @@ const changeOf = (before: ReadonlyArray<Sample>, { file, sha256 }: Sample) =>
     Array.findFirst(before, (sample) => sample.file === file),
     {
       onNone: () => 'new',
-      onSome: (old) => Boolean.match(old.sha256 === sha256, { onTrue: () => 'unchanged', onFalse: () => 'new hash' })
+      onSome: (old) => (old.sha256 === sha256 ? 'unchanged' : 'new hash')
     }
   )
 
