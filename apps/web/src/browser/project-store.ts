@@ -1,5 +1,5 @@
 import { createProject, type Id, newId, readProjectId, type Writer } from '@escapement/model'
-import { Boolean, Deferred, Effect, FiberSet, Layer, Match, Option } from 'effect'
+import { Deferred, Effect, FiberSet, Layer, Match, Option } from 'effect'
 import { clearDocument, IndexeddbPersistence } from 'y-indexeddb'
 import * as Y from 'yjs'
 import { inTimeOrRefused, storageTimeout } from '../services/in-time'
@@ -63,14 +63,8 @@ export const openProjectStorage = Effect.fnUntraced(function* (name: string, by:
   const synced = Option.isSome(
     yield* Effect.promise(() => persistence.whenSynced).pipe(Effect.timeoutOption(storageTimeout))
   )
-  const loaded = Boolean.match(synced, {
-    onTrue: (): Loaded =>
-      Boolean.match(Option.contains(readProjectId(persistence.doc), id), {
-        onTrue: () => 'saved',
-        onFalse: () => 'missing'
-      }),
-    onFalse: (): Loaded => 'not-loaded'
-  })
+  const found = (): Loaded => (Option.contains(readProjectId(persistence.doc), id) ? 'saved' : 'missing')
+  const loaded: Loaded = synced ? found() : 'not-loaded'
   const saved = loaded === 'saved'
   const stopped = yield* Deferred.make<Stopped>()
   // What the storage's listeners do happens at once.
@@ -106,9 +100,7 @@ export const openProjectStorage = Effect.fnUntraced(function* (name: string, by:
   )
   // Not in the storage's: y-indexeddb tells only of a load that worked, and one that didn't may have left part of a
   // record in its document.
-  const doc = yield* Effect.sync(() =>
-    Boolean.match(saved, { onTrue: () => persistence.doc, onFalse: () => madeIn(by, newId()) })
-  )
+  const doc = yield* Effect.sync(() => (saved ? persistence.doc : madeIn(by, newId())))
   return {
     doc,
     loaded,

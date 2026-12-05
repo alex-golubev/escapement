@@ -1,5 +1,5 @@
 import { heldTarget } from '@escapement/model'
-import { Boolean, Effect, Function, Number, Option, Queue, Record, Schema, Stream } from 'effect'
+import { Effect, Number, Option, Queue, Record, Schema, Stream } from 'effect'
 import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Turns } from '../services/turns'
 import { logged } from './logged'
@@ -132,8 +132,7 @@ export const turned = (scale: TurnScale, shown: number, turning: Option.Option<T
   const by = (turner: Turner) => Option.filter(turning, (now) => now.by === turner)
   const begin = (turner: Turner, y: number): Turning => ({ by: turner, units: scale.units(shown), moved: false, y })
   /** Where a move goes from: until its first, what plays, which another tab may be turning meanwhile. */
-  const from = (now: Turning) =>
-    Boolean.match(now.moved, { onTrue: () => now.units, onFalse: () => scale.units(shown) })
+  const from = (now: Turning) => (now.moved ? now.units : scale.units(shown))
   /** Kept in range, so a drag past an end turns back at once, and to a billionth, so moves adding up to an end land on it. */
   const moved = (now: Turning, units: number, { value }: TurnMove, y = now.y): Turned => {
     const kept = Number.clamp(Number.round(units, 9), scale.range)
@@ -160,7 +159,7 @@ export const turned = (scale: TurnScale, shown: number, turning: Option.Option<T
         {
           onNone: () => unchanged,
           onSome: (now) => {
-            const move = Boolean.match(fine, { onTrue: () => scale.fine, onFalse: () => scale })
+            const move = fine ? scale.fine : scale
             return moved(now, from(now) + (now.y - y) / move.pixelsPerUnit, move, y)
           }
         }
@@ -177,11 +176,7 @@ export const turned = (scale: TurnScale, shown: number, turning: Option.Option<T
               return { turning: next, steps: [TurnStep.Begin({ value: shown }), ...moves] }
             },
             // A key held down repeats: one turn until it is let go. A drag under way keeps the control.
-            onSome: (now) =>
-              Boolean.match(now.by === 'keys', {
-                onTrue: () => moved(now, keyMove(scale, from(now)), scale.fine),
-                onFalse: () => unchanged
-              })
+            onSome: (now) => (now.by === 'keys' ? moved(now, keyMove(scale, from(now)), scale.fine) : unchanged)
           })
       }),
     KeysUp: () => letGo('keys'),
@@ -212,51 +207,32 @@ export const TurnInput = Mount.makeStream('TurnInput', {}, (element: HTMLElement
         () => Effect.sync(() => element.removeEventListener(type, listener))
       )
     return Effect.all([
-      listen('pointerdown', (press) =>
-        Option.match(
-          Option.liftPredicate(press, ({ button }) => button === 0),
-          {
-            onNone: Function.constVoid,
-            onSome: ({ pointerId, clientY }) => {
-              element.setPointerCapture(pointerId)
-              offer(TurnEvent.Pressed({ pointer: pointerId, y: clientY }))
-            }
-          }
-        )
-      ),
-      listen('pointermove', (move) =>
-        Option.match(
-          Option.liftPredicate(move, ({ pointerId }) => element.hasPointerCapture(pointerId)),
-          {
-            onNone: Function.constVoid,
-            onSome: ({ pointerId, buttons, clientY, shiftKey }) =>
-              Boolean.match(buttons === 0, {
-                // Its capture's loss tells it again, to no turn.
-                onTrue: () => {
-                  element.releasePointerCapture(pointerId)
-                  offer(TurnEvent.Released({ pointer: pointerId }))
-                },
-                onFalse: () => offer(TurnEvent.Moved({ pointer: pointerId, y: clientY, fine: shiftKey }))
-              })
-          }
-        )
-      ),
+      listen('pointerdown', ({ button, pointerId, clientY }) => {
+        if (button === 0) {
+          element.setPointerCapture(pointerId)
+          offer(TurnEvent.Pressed({ pointer: pointerId, y: clientY }))
+        }
+      }),
+      listen('pointermove', ({ pointerId, buttons, clientY, shiftKey }) => {
+        if (!element.hasPointerCapture(pointerId)) return
+        // Its capture's loss tells it again, to no turn.
+        if (buttons === 0) {
+          element.releasePointerCapture(pointerId)
+          offer(TurnEvent.Released({ pointer: pointerId }))
+        } else {
+          offer(TurnEvent.Moved({ pointer: pointerId, y: clientY, fine: shiftKey }))
+        }
+      }),
       listen('lostpointercapture', ({ pointerId }) => offer(TurnEvent.Released({ pointer: pointerId }))),
-      listen('keydown', (press) =>
-        Option.match(Option.liftPredicate(press, turningKey), {
-          onNone: Function.constVoid,
-          onSome: ({ key }) => {
-            press.preventDefault()
-            offer(TurnEvent.Keyed({ key }))
-          }
-        })
-      ),
-      listen('keyup', ({ key }) =>
-        Boolean.match(Record.has(keyMoves, key), {
-          onTrue: () => offer(TurnEvent.KeysUp()),
-          onFalse: Function.constVoid
-        })
-      ),
+      listen('keydown', (press) => {
+        if (turningKey(press)) {
+          press.preventDefault()
+          offer(TurnEvent.Keyed({ key: press.key }))
+        }
+      }),
+      listen('keyup', ({ key }) => {
+        if (Record.has(keyMoves, key)) offer(TurnEvent.KeysUp())
+      }),
       listen('blur', () => offer(TurnEvent.Lost())),
       listen('contextmenu', () => offer(TurnEvent.Lost())),
       listen('dblclick', () => offer(TurnEvent.DoubleClicked()))

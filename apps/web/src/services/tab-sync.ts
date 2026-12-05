@@ -1,6 +1,5 @@
 import { type Holds, heldOver, heldValue, noHolds, readHolds, readProjectId } from '@escapement/model'
 import {
-  Boolean,
   Cause,
   Clock,
   Context,
@@ -210,7 +209,7 @@ const join = Effect.fnUntraced(function* (
   const publish = Effect.gen(function* () {
     const now = registry.get(holds)
     yield* Ref.set(published, { holds: now, at: yield* Clock.monotonicTimeNanos })
-    awareness.setLocalState(Boolean.match(registry.get(shown), { onTrue: () => ({ holds: now }), onFalse: () => null }))
+    awareness.setLocalState(registry.get(shown) ? { holds: now } : null)
   })
   /** In place of one waiting for its time. */
   const publishNow = FiberHandle.clear(waiting).pipe(Effect.andThen(publish))
@@ -221,10 +220,9 @@ const join = Effect.fnUntraced(function* (
       const since = Duration.nanos((yield* Clock.monotonicTimeNanos) - told.at)
       const wait = Duration.subtract(presenceInterval, since)
       const letGo = told.holds.some(({ target }) => Option.isNone(heldValue(now, target)))
-      yield* Boolean.match(letGo || !Duration.isPositive(wait), {
-        onTrue: () => publishNow,
-        onFalse: () => FiberHandle.run(waiting, Effect.delay(publish, wait), { onlyIfMissing: true })
-      })
+      yield* letGo || !Duration.isPositive(wait)
+        ? publishNow
+        : FiberHandle.run(waiting, Effect.delay(publish, wait), { onlyIfMissing: true })
     })
 
   yield* subscribed(() => registry.subscribe(holds, (now) => run(holdsChanged(now))))

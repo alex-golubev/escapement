@@ -1,5 +1,3 @@
-import { Boolean } from 'effect'
-
 /** A number the drawn workstation shows: what moves keeps to what is written on the page. */
 const shownNumber = (name: string, fallback: number) =>
   Number(document.querySelector(`[data-${name}]`)?.getAttribute(`data-${name}`) ?? fallback)
@@ -157,13 +155,10 @@ const frame = (now: number) => {
 const follow = () => {
   cancelAnimationFrame(transport.request)
   render()
-  Boolean.match(moving(), {
-    onTrue: () => {
-      transport.last = performance.now()
-      transport.request = requestAnimationFrame(frame)
-    },
-    onFalse: () => {}
-  })
+  if (moving()) {
+    transport.last = performance.now()
+    transport.request = requestAnimationFrame(frame)
+  }
 }
 
 /** Play lit while it plays; its border always there, so it keeps its size. */

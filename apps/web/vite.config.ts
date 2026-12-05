@@ -1,5 +1,3 @@
-// The barrel would load all of Effect at each start of Vite.
-import * as Boolean from 'effect/Boolean'
 import { type Connect, defineConfig, type Plugin } from 'vite'
 import { reopenPage } from './src/browser/reopen-page.ts'
 
@@ -13,10 +11,9 @@ const crossOriginIsolation = {
 const isolate =
   (base: string): Connect.NextHandleFunction =>
   (request, response, next) => {
-    Boolean.match(new URL(request.url ?? '/', 'http://page').pathname === `${base}${reopenPage}`, {
-      onTrue: () => {},
-      onFalse: () => Object.entries(crossOriginIsolation).forEach(([name, value]) => response.setHeader(name, value))
-    })
+    if (new URL(request.url ?? '/', 'http://page').pathname !== `${base}${reopenPage}`) {
+      Object.entries(crossOriginIsolation).forEach(([name, value]) => response.setHeader(name, value))
+    }
     next()
   }
 

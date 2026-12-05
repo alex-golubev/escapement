@@ -1,5 +1,5 @@
 import { byContent, type Id, type ProjectAtoms } from '@escapement/model'
-import { Boolean, Context, Effect, Equal, FiberSet, Layer, Option } from 'effect'
+import { Context, Effect, Equal, FiberSet, Layer, Option } from 'effect'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import { ProjectSession } from './session'
 import { type Centre, firstView, type PanelHeight, type Scroll, Shown, type View, ViewStore } from './view-store'
@@ -103,10 +103,7 @@ export const projectViewOf = Effect.fnUntraced(function* (store: ViewStore, proj
     show: (id) => showing({ _tag: 'Track', track: id }),
     open: (id) => showing({ _tag: 'Notes', clip: id }),
     panel: byContent((get) => get(state).panel).pipe(Atom.keepAlive),
-    resized: (share, folded) =>
-      placing((panel) =>
-        Boolean.match(folded, { onTrue: () => ({ ...panel, folded }), onFalse: () => ({ share, folded }) })
-      ),
+    resized: (share, folded) => placing((panel) => (folded ? { ...panel, folded } : { share, folded })),
     arrangementScroll,
     rackScroll
   }

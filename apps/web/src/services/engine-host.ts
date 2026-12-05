@@ -25,7 +25,6 @@ import {
 import { Tick } from '@escapement/engine-description'
 import type { Id } from '@escapement/model'
 import {
-  Boolean,
   Cause,
   Clock,
   Context,
@@ -160,14 +159,11 @@ const ringFull = Effect.logWarning('The command ring is full')
 /** Warns when the command ring had no room: whether it was written is the caller's to act on. */
 const warnedSend =
   (send: Send, warn: () => void): Send =>
-  (transaction) =>
-    Boolean.match(send(transaction), {
-      onTrue: () => true,
-      onFalse: () => {
-        warn()
-        return false
-      }
-    })
+  (transaction) => {
+    const written = send(transaction)
+    if (!written) warn()
+    return written
+  }
 
 /** The watchdog gives up on this many failures within `failureWindowNanos`. */
 const failureLimit = 3
@@ -210,13 +206,8 @@ export const engineHostLayer = Layer.effect(
       Atom.keepAlive
     )
     // Playing on needs a context that runs without a click: a reopened page has the click the page before it had.
-    const playsOn: Transport = Boolean.match(
-      Option.exists(taken, ({ playing }) => playing) && context.state === 'running',
-      {
-        onTrue: () => 'playing',
-        onFalse: () => 'stopped'
-      }
-    )
+    const playsOn: Transport =
+      Option.exists(taken, ({ playing }) => playing) && context.state === 'running' ? 'playing' : 'stopped'
     const transport = Atom.make<Transport>(playsOn).pipe(Atom.keepAlive)
     const playing = Atom.make((get) => get(transport) === 'playing').pipe(Atom.keepAlive)
     /** Stops the arrangement where it is. */
@@ -239,21 +230,11 @@ export const engineHostLayer = Layer.effect(
       () => Effect.sync(() => context.removeEventListener('statechange', followState))
     )
 
-    const measuring = Atom.make(
-      (get): Measuring =>
-        Boolean.match(clocks.cores > fewCores, {
-          onFalse: () => 'few-cores',
-          onTrue: () =>
-            Boolean.match(get(measureOn), {
-              onFalse: () => 'off',
-              onTrue: () =>
-                Boolean.match(get(playing) && get(running) && get(clocks.seen), {
-                  onTrue: () => 'on',
-                  onFalse: () => 'waiting'
-                })
-            })
-        })
-    ).pipe(Atom.keepAlive)
+    const measuring = Atom.make((get): Measuring => {
+      if (clocks.cores <= fewCores) return 'few-cores'
+      if (!get(measureOn)) return 'off'
+      return get(playing) && get(running) && get(clocks.seen) ? 'on' : 'waiting'
+    }).pipe(Atom.keepAlive)
     /** An engine's load clock: its thread while measuring is on or waits for play, its bursts only while on. */
     const clockFor = (clock: SharedArrayBuffer, forget: () => void) =>
       Effect.gen(function* () {
@@ -267,10 +248,10 @@ export const engineHostLayer = Layer.effect(
           )
         const follow = (now: Measuring) => {
           measureLoad(clock, now === 'on')
-          Boolean.match(now === 'on', { onTrue: () => {}, onFalse: forget })
+          if (now !== 'on') forget()
           const kept = now === 'on' || now === 'waiting'
           // A run of nothing in its place stops the thread; a thread running goes on.
-          run(Boolean.match(kept, { onTrue: () => thread, onFalse: () => Effect.void }), { onlyIfMissing: kept })
+          run(kept ? thread : Effect.void, { onlyIfMissing: kept })
         }
         yield* Effect.acquireRelease(
           Effect.sync(() => registry.subscribe(measuring, follow, { immediate: true })),
@@ -371,15 +352,13 @@ export const engineHostLayer = Layer.effect(
         const now = yield* Clock.currentTimeMillis
         const before = Option.match(taken, { onNone: () => [], onSome: ({ hangs }) => hangs })
         const recent = [...before.filter((at) => now - at < hangWindowMillis), now]
-        yield* Boolean.match(recent.length >= failureLimit, {
-          onTrue: () => halt,
-          onFalse: () =>
-            reopen({ hangs: recent, playing: registry.get(playing), hang: error.message }).pipe(
+        yield* recent.length >= failureLimit
+          ? halt
+          : reopen({ hangs: recent, playing: registry.get(playing), hang: error.message }).pipe(
               Effect.catch((cannot) =>
                 Effect.logError("The page couldn't reopen after the hang", cannot).pipe(Effect.andThen(halt))
               )
             )
-        })
       })
 
     /**
@@ -393,10 +372,9 @@ export const engineHostLayer = Layer.effect(
     ): Effect.Effect<void> =>
       run(module, afterFailure).pipe(
         Effect.catchCause((cause) =>
-          Boolean.match(Cause.hasInterruptsOnly(cause), {
-            onTrue: () => Effect.void,
-            onFalse: () =>
-              Effect.logError(cause).pipe(
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.void
+            : Effect.logError(cause).pipe(
                 // Unlike the time of day, it never jumps.
                 Effect.andThen(Clock.monotonicTimeNanos),
                 Effect.tap((now) =>
@@ -407,10 +385,7 @@ export const engineHostLayer = Layer.effect(
                 Effect.flatMap((now) => {
                   const recent = [...failures.filter((at) => now - at < failureWindowNanos), now]
                   const restart = () =>
-                    Boolean.match(recent.length >= failureLimit, {
-                      onTrue: () => giveUp(cause, 'often'),
-                      onFalse: () => watched(module, recent, true)
-                    })
+                    recent.length >= failureLimit ? giveUp(cause, 'often') : watched(module, recent, true)
                   return Option.match(Cause.findErrorOption(cause), {
                     // A bug.
                     onNone: restart,
@@ -418,11 +393,7 @@ export const engineHostLayer = Layer.effect(
                       Match.valueTags(error, {
                         AudioThreadHung: hung,
                         // A first start that fails isn't tried again: it would fail the same way.
-                        EngineStartError: () =>
-                          Boolean.match(failures.length === 0, {
-                            onTrue: () => giveUp(cause, 'start'),
-                            onFalse: restart
-                          }),
+                        EngineStartError: () => (failures.length === 0 ? giveUp(cause, 'start') : restart()),
                         ProcessorError: restart,
                         BuildThreadError: restart,
                         CommandStreamError: restart,
@@ -431,7 +402,6 @@ export const engineHostLayer = Layer.effect(
                   })
                 })
               )
-          })
         )
       )
 

@@ -1,6 +1,6 @@
 import { ticksPerQuarter } from '@escapement/engine-description'
 import { barTicks } from '@escapement/model'
-import { Array, Boolean, Effect, Layer, Match, Option, Schema } from 'effect'
+import { Array, Effect, Layer, Match, Option, Schema } from 'effect'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html, HtmlSubscription } from 'effect/ui/html'
 import { Circle, List, Play, Redo2, Rewind, Square, Undo2 } from 'lucide'
@@ -121,8 +121,7 @@ const hung: Notice = {
 
 const soundNotice = (sound: Sound, play: Transport): Option.Option<Notice> =>
   Sound.match(sound, {
-    Starting: ({ afterFailure }) =>
-      Option.some(Boolean.match(afterFailure, { onTrue: () => restarting, onFalse: () => starting })),
+    Starting: ({ afterFailure }) => Option.some(afterFailure ? restarting : starting),
     Ready: () => Option.liftPredicate(starting, () => play === 'starting'),
     Failed: ({ gaveUp }) => Option.some(gaveUpNotice[gaveUp]),
     Hung: () => Option.some(hung)
@@ -245,7 +244,7 @@ const HistoryButton = TransportDef.fragment(
       .attrs({
         type: 'button',
         'aria-label': button.label,
-        'data-hint': Boolean.match(button.can, { onTrue: () => button.hint, onFalse: () => button.none })
+        'data-hint': button.can ? button.hint : button.none
       })
       .disabled(!button.can)
       .on('click', button.clicked)

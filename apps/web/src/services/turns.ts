@@ -1,5 +1,5 @@
 import { type Holds, HoldTarget, holding, lettingGo } from '@escapement/model'
-import { Array, Boolean, Context, Effect, Equal, FiberSet, Function, Layer, Option, type Scope } from 'effect'
+import { Array, Context, Effect, Equal, FiberSet, Layer, Option, type Scope } from 'effect'
 import { type Atom, AtomRegistry } from 'effect/reactivity'
 import { DomainOps } from './domain-ops'
 import { ProjectSession } from './session'
@@ -77,8 +77,9 @@ export const turnsOf = Effect.fnUntraced(function* (ops: DomainOps, holds: Atom.
   const controlOf = (control: Owner): Control => {
     const mine = (target: HoldTarget) => (turn: Turning) => turn.control === control && of(target)(turn)
     /** What it does while on the page; gone, it begins and sets nothing, and has no turn left to move or release. */
-    const here = (act: (target: HoldTarget, value: number) => void) => (target: HoldTarget, value: number) =>
-      Boolean.match(control.gone, { onTrue: Function.constVoid, onFalse: () => act(target, value) })
+    const here = (act: (target: HoldTarget, value: number) => void) => (target: HoldTarget, value: number) => {
+      if (!control.gone) act(target, value)
+    }
     return {
       begin: here((target, value) => {
         release(of(target))
