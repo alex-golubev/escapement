@@ -81,8 +81,17 @@ breaking(
   }
 )
 
-breaking('a write the browser refuses: the page says the project is not saved', [notSaved], async (page) => {
-  await playing(page)
-  await breaks(page, 'breakSaving')
-  await expect(page.getByRole('status')).toHaveText(/^Not saved: /)
-})
+breaking(
+  'a write the browser refuses: the page says the project is not saved, all of it in the hint line',
+  [notSaved],
+  async (page) => {
+    await playing(page)
+    await breaks(page, 'breakSaving')
+    const status = page.getByRole('status')
+    await expect(status).toHaveText('Not saved: the browser refused')
+    await status.getByText('Not saved: the browser refused').hover()
+    await expect(page.getByRole('contentinfo')).toHaveText(
+      "Saving stopped: the browser refused to save the project, and the latest changes aren't saved"
+    )
+  }
+)

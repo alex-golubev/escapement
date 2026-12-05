@@ -1,0 +1,97 @@
+import { Boolean, Effect, Function, Option, Queue, Stream } from 'effect'
+import { Mount } from 'effect/ui'
+
+export const idleHint = 'Point at a control: this line says what it is and whose it is'
+
+type Lead = 'pointer' | 'focus'
+
+/** Where the hand is: what the pointer is on, what has the focus, and which of them moved last. */
+export interface Hand {
+  readonly pointed: Option.Option<Element>
+  readonly focused: Option.Option<Element>
+  readonly lead: Lead
+}
+
+export const nowhere: Hand = { pointed: Option.none(), focused: Option.none(), lead: 'pointer' }
+
+const elementOf = (target: EventTarget | null) =>
+  Option.liftPredicate(target, (node): node is Element => node instanceof Element)
+
+/** The pointer onto `target`; off the page, onto none. */
+export const pointing =
+  (target: EventTarget | null) =>
+  (hand: Hand): Hand => ({ ...hand, pointed: elementOf(target), lead: 'pointer' })
+
+/** The focus onto `target`, or a key pressed there; off the page, onto none. */
+export const focusing =
+  (target: EventTarget | null) =>
+  (hand: Hand): Hand => ({ ...hand, focused: elementOf(target), lead: 'focus' })
+
+const hintAt = (element: Option.Option<Element>) =>
+  Option.flatMap(
+    Option.flatMap(
+      Option.filter(element, ({ isConnected }) => isConnected),
+      (there) => Option.fromNullishOr(there.closest('[data-hint]'))
+    ),
+    (hinted) => Option.fromNullishOr(hinted.getAttribute('data-hint'))
+  )
+
+const other: Record<Lead, Lead> = { pointer: 'focus', focus: 'pointer' }
+
+/**
+ * What the line tells of: the hint nearest to what moved last, or else to the other; as the page has it now. A focus
+ * counts only while the page shows it, as from the keyboard: one from a click would stay on a button the pointer left.
+ */
+export const hintOf = ({ pointed, focused, lead }: Hand) => {
+  const told: Record<Lead, Option.Option<string>> = {
+    pointer: hintAt(pointed),
+    focus: hintAt(Option.filter(focused, (there) => there.matches(':focus-visible')))
+  }
+  return Option.orElse(told[lead], () => told[other[lead]])
+}
+
+/**
+ * What the page's hint line tells, each time it changes: the pointer and the focus as they move, and the hints as the
+ * page changes them or takes their elements away.
+ */
+export const HintInput = Mount.makeStream('HintInput', {}, (page: HTMLElement) =>
+  Stream.callback<(hand: Hand) => Hand>((queue) => {
+    const offer = (moved: (hand: Hand) => Hand) => Queue.offerUnsafe(queue, moved)
+    const listen = <K extends keyof HTMLElementEventMap>(type: K, listener: (event: HTMLElementEventMap[K]) => void) =>
+      Effect.acquireRelease(
+        Effect.sync(() => page.addEventListener(type, listener)),
+        () => Effect.sync(() => page.removeEventListener(type, listener))
+      )
+    return Effect.all([
+      listen('pointerover', ({ target }) => offer(pointing(target))),
+      // A finger lifted stays where it was, for its hint to be read: touch has no hover.
+      listen('pointerout', ({ relatedTarget, pointerType }) =>
+        Boolean.match(pointerType === 'touch', {
+          onTrue: Function.constVoid,
+          onFalse: () => offer(pointing(relatedTarget))
+        })
+      ),
+      listen('focusin', ({ target }) => offer(focusing(target))),
+      // Onto where it goes, so a Tab tells of no gap between the two.
+      listen('focusout', ({ relatedTarget }) => offer(focusing(relatedTarget))),
+      // A key shows a focus a click gave, with no new focus.
+      listen('keydown', ({ target }) => offer(focusing(target))),
+      // The frames write no hint and keep their elements, so they don't wake it.
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const observer = new MutationObserver(() => offer(Function.identity))
+          observer.observe(page, { subtree: true, childList: true, attributeFilter: ['data-hint'] })
+          return observer
+        }),
+        (observer) => Effect.sync(() => observer.disconnect())
+      )
+    ])
+  }).pipe(
+    Stream.scan(
+      () => nowhere,
+      (hand, moved) => moved(hand)
+    ),
+    Stream.map(hintOf),
+    Stream.changes
+  )
+)
