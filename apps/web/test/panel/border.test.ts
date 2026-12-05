@@ -84,7 +84,6 @@ describe("the panel's border", () => {
       yield* until(() => border.dataset.held === 'true')
       pointer('pointermove', 300)
       yield* until(() => share() === '62.75')
-      expect(share()).toBe('62.75')
       expect(placed()).toEqual({ share: 44, folded: false })
       border.releasePointerCapture(1)
       border.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 1 }))

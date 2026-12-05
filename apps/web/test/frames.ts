@@ -1,6 +1,6 @@
 import type { DspLoad, Heard } from '@escapement/engine'
 import { defaultTempo } from '@escapement/engine-description'
-import { Effect, Layer, Option, Schedule } from 'effect'
+import { Duration, Effect, Layer, Option, Schedule } from 'effect'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import { TestAnimationFrames } from 'effect/ui/html/testing'
 import { vi } from 'vitest'
@@ -49,13 +49,19 @@ export const frameOf = ({ engine = 1, peaks, overs = [0, 0], heard, dspLoad }: S
 /** Heard at `tick`, at a new engine's tempo. */
 export const heardAt = (tick: number, playing = true): Heard => ({ tick, loop: 0, tempo: defaultTempo, playing })
 
-/** Waits, a millisecond at a time and two seconds at most, until `done`: the expectation after it says what wasn't. */
-export const until = (done: () => boolean) =>
-  Effect.sync(done).pipe(
+const patience = Duration.seconds(2)
+
+/** Waits, a millisecond at a time, until `done`; not so by `patience`, the test fails, saying `what` it waited for. */
+export const until = (done: () => boolean, what = `${done}`) => {
+  // Made at the call, so its stack names the test's line.
+  const failure = new Error(`Not so in ${Duration.format(patience)}: ${what}`)
+  return Effect.sync(done).pipe(
     Effect.repeat({ until: (met) => met, schedule: Schedule.spaced('1 millis') }),
-    Effect.timeout('2 seconds'),
-    Effect.ignore
+    Effect.timeout(patience),
+    Effect.mapError(() => failure),
+    Effect.orDie
   )
+}
 
 /**
  * The page's frames as a test reads them to what it mounts: the engine ready and measuring, each draw counted.

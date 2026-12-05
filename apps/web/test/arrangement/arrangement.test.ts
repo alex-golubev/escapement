@@ -14,7 +14,6 @@ const drawn = Effect.gen(function* () {
   const element = yield* container
   yield* BrowserHost.mountEffect(Arrangement.pipe(Component.provide(frames.layer)), {}, element)
   yield* until(() => frames.drawing.mock.calls.length === 1)
-  expect(frames.drawing).toHaveBeenCalledTimes(1)
   const at = () => element.querySelector<HTMLElement>('.playhead')?.style.getPropertyValue('--at')
   return { ...frames, element, at }
 })
@@ -48,7 +47,6 @@ describe('the Arrangement', () => {
         expect(at()).toBe('3')
         registry.set(state, EngineState.Starting({ afterFailure: true }))
         yield* until(() => at() === '0')
-        expect(at()).toBe('0')
       }).pipe(Effect.scoped)
   )
 })
