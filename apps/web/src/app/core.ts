@@ -11,6 +11,7 @@ import { pageReopenLayer } from '../browser/reopen'
 import { tabChannelsLayer } from '../browser/tab-channels'
 import { domainOpsLayer } from '../services/domain-ops'
 import { engineHostLayer, engineModuleLayer } from '../services/engine-host'
+import { coreInRegistry } from '../queries/core-shared'
 import { leavingLayer } from '../services/leaving'
 import { preferencesLayer } from '../services/preferences'
 import { projectSessionLayer } from '../services/session'
@@ -26,7 +27,13 @@ export const pageLoggerLayer = Logger.layer([Logger.withLeveledConsole(Logger.fo
  * The page's Effect core: the project it opened, its operations, the engine, the page's other tabs, how this browser
  * shows the project, and asking before the page goes with it unsaved, as long as it is open.
  */
-export const coreLayer = Layer.mergeAll(turnsLayer, engineHostLayer, tabSyncLayer, projectViewLayer, leavingLayer).pipe(
+const coreServicesLayer = Layer.mergeAll(
+  turnsLayer,
+  engineHostLayer,
+  tabSyncLayer,
+  projectViewLayer,
+  leavingLayer
+).pipe(
   Layer.provideMerge(Layer.mergeAll(domainOpsLayer, viewStoreLayer, preferencesLayer)),
   // Built together: the engine's module compiles while the project, and the store of its view, load.
   Layer.provideMerge(
@@ -47,3 +54,6 @@ export const coreLayer = Layer.mergeAll(turnsLayer, engineHostLayer, tabSyncLaye
   ),
   Layer.provideMerge(pageLoggerLayer)
 )
+
+/** The core, in the page's registry once it is up: what the page draws first is already its. */
+export const coreLayer = Layer.provideMerge(coreInRegistry(), coreServicesLayer)

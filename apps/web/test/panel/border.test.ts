@@ -8,9 +8,11 @@ import { Component } from 'effect/ui'
 import { BrowserHost } from 'effect/ui/html'
 import * as Y from 'yjs'
 import { Panel } from '../../src/panel/panel'
+import { coreInRegistry } from '../../src/queries/core-shared'
 import { ProjectView, projectViewOf } from '../../src/services/project-view'
 import { centres, viewStoreOf } from '../../src/services/view-store'
 import { container, until } from '../frames'
+import { listening } from '../listening'
 
 /** `element` from `top` to `bottom` as the test says, with no layout to place it. */
 const standing = <E extends Element>(element: E, box: () => { readonly top: number; readonly bottom: number }) =>
@@ -38,6 +40,8 @@ const mounted = Effect.suspend(() => {
       yield* followProject(doc),
       centres
     )
+    yield* Layer.build(coreInRegistry<ProjectView>()).pipe(Effect.provideService(ProjectView, view))
+    const listeners = yield* listening
     const room = standing(yield* container, () => ({ top: 0, bottom: 800 }))
     room.style.setProperty('--least', '120px')
     yield* BrowserHost.mountEffect(
@@ -55,6 +59,8 @@ const mounted = Effect.suspend(() => {
       bottom: 800
     }))
     const border = found(section.querySelector<HTMLElement>('.border'))
+    // Its mount listens to a double click last.
+    yield* listeners.until(border, 'dblclick')
     const pointer = (type: string, clientY: number, button = 0) =>
       border.dispatchEvent(new PointerEvent(type, { pointerId: 1, button, buttons: 1, clientY, bubbles: true }))
     const key = (name: string, held: KeyboardEventInit = {}) => {
@@ -132,6 +138,17 @@ describe("the panel's border", () => {
       ]).toEqual([false, false, false, false])
       yield* Effect.sleep('20 millis')
       expect(placed()).toEqual({ share: 49, folded: false })
+    }).pipe(Effect.scoped)
+  )
+
+  it.live('a double click puts it where a new project has it', () =>
+    Effect.gen(function* () {
+      const { border, key, placed, share } = yield* mounted
+      key('ArrowUp')
+      yield* until(() => placed().share === 49)
+      border.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+      yield* until(() => placed().share === 44)
+      expect([placed(), share()]).toEqual([{ share: 44, folded: false }, '44'])
     }).pipe(Effect.scoped)
   )
 })

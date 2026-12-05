@@ -314,6 +314,18 @@
       "includes": ["**/apps/web/src/**/*.css"]
     },
     {
+      "path": "./biome-plugins/core-reads.grit",
+      // The interface. Services and the browser's ports have the atoms as their own; the core's bridge puts the core
+      // into the page's registry; the page's frames follow the engine's state, in no Model.
+      "includes": [
+        "**/apps/web/src/**/*.ts",
+        "!**/apps/web/src/services/**",
+        "!**/apps/web/src/browser/**",
+        "!**/apps/web/src/queries/core-shared.ts",
+        "!**/apps/web/src/components/frames.ts"
+      ]
+    },
+    {
       "path": "./biome-plugins/declarative.grit",
       "includes": [
         "**/*.ts",

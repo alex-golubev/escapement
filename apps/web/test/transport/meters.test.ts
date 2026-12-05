@@ -6,7 +6,7 @@ import { Story } from 'effect/ui/testing'
 import {
   DrawLoad,
   DrawMaster,
-  MetersMessage,
+  MeasuringShared,
   MetersNoDeps,
   PutOutLamps,
   SwitchMeasuring
@@ -19,16 +19,15 @@ const master = HtmlLocator.role('button', { name: 'Master level' })
 /** The meters with their mounts running, as the page has them, the core measuring as `measuring` says. */
 const scene = (measuring: Measuring) =>
   Effect.map(HtmlScene.make(MetersNoDeps, {}), (s) =>
-    s.given({ measuring }).expectMount(DrawLoad()).expectMount(DrawMaster())
+    s.shared(MeasuringShared, measuring).expectMount(DrawLoad()).expectMount(DrawMaster())
   )
 
 describe('Meters', () => {
-  it.effect('follow whether the core measures the DSP load', () =>
+  it.effect('read whether the core measures the DSP load, keeping nothing of their own', () =>
     Effect.gen(function* () {
       const s = yield* Story.make(MetersNoDeps, {})
-      expect(s.subscriptions).toEqual(['measuring'])
-      s.send(MetersMessage.ChangedMeasuring({ measuring: 'waiting' }))
-      expect(s.model).toEqual({ measuring: 'waiting' })
+      expect(s.subscriptions).toEqual([])
+      expect(s.model).toEqual({})
     })
   )
 

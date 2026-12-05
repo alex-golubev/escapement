@@ -14,7 +14,8 @@ export const BorderEvent = UiSchema.TaggedEnum({
   /** Let go, or the browser took the pointer. */
   LetGo: {},
   /** An arrow key. */
-  Keyed: { key: ArrowKey, least: Schema.Finite }
+  Keyed: { key: ArrowKey, least: Schema.Finite },
+  DoubleClicked: {}
 })
 export type BorderEvent = typeof BorderEvent.Type
 
@@ -58,8 +59,9 @@ export const keyed = (panel: PanelHeight, key: typeof ArrowKey.Type, least: numb
 const leastOf = (room: HTMLElement) => parseFloat(getComputedStyle(room).getPropertyValue('--least'))
 
 /**
- * The border's pointer and arrow keys, each measured against the room as it comes: a press of the main button holds the
- * pointer until it is let go. Nothing while the border isn't in a panel in its room.
+ * The border's pointer, arrow keys and double clicks, in the order they come, each measured against the room as it
+ * comes: a press of the main button holds the pointer until it is let go. Nothing while the border isn't in a panel in
+ * its room.
  */
 export const BorderInput = Mount.makeStream('BorderInput', {}, (border: HTMLElement) =>
   Stream.callback<BorderEvent>((queue) =>
@@ -141,7 +143,8 @@ export const BorderInput = Mount.makeStream('BorderInput', {}, (border: HTMLElem
                   }
                 }
               )
-            )
+            ),
+            listen('dblclick', () => offer(BorderEvent.DoubleClicked()))
           ])
         }
       }

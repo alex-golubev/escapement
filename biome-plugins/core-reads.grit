@@ -1,0 +1,26 @@
+// A component reads the core's values in `reads`, from its first drawing on. Any other way to an atom's value is a copy
+// that comes after that drawing: the interface has no registry, and none of the atoms' effects and streams over it.
+language js
+
+or {
+  `AtomRegistry.AtomRegistry`,
+  `AtomRegistry.$read($...)` where {
+    $read <: or {
+      `toStream`,
+      `toStreamResult`,
+      `getResult`,
+      `mount`
+    }
+  },
+  `Atom.$read($...)` where {
+    $read <: or {
+      `get`,
+      `toStream`,
+      `toStreamResult`,
+      `mount`,
+      `pull`
+    }
+  }
+} as $reach where {
+  register_diagnostic(span=$reach, message="A component reads the core's values in `reads` (coreShared): the page's registry, and the atoms' effects and streams over it, are the services', the browser's ports' and the core's bridge's.", severity="error")
+}
