@@ -16,7 +16,7 @@ export const audioOutputLayer = Layer.effect(
     return {
       context,
       startEngine: (module) => startEngine(context, module),
-      library: (show) => manifestLibrary(context, show, loading)
+      library: manifestLibrary(context, loading)
     } satisfies AudioOutput
   })
 )
