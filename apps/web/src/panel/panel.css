@@ -92,7 +92,7 @@
 }
 
 .border[data-held="true"]::after {
-  background: var(--t-lo);
+  background: var(--focus);
 }
 
 .border:focus-visible::after {
