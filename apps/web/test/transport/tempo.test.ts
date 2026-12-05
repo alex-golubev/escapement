@@ -4,7 +4,7 @@ import { Effect, Option } from 'effect'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
-import { TurnControl, TurnEvent, TurnStep } from '../../src/components/turn'
+import { TurnControl, TurnEvent, TurnInput, TurnStep } from '../../src/components/turn'
 import { TempoHeldShared, TempoMessage, TempoNoDeps, TempoShared } from '../../src/transport/tempo'
 
 const field = HtmlLocator.role('spinbutton', { name: 'Tempo' })
@@ -28,6 +28,7 @@ describe('Tempo', () => {
       const s = yield* HtmlScene.make(TempoNoDeps, {})
       s.shared(TempoShared, 98)
         .shared(TempoHeldShared, Option.none())
+        .expectMount(TurnInput())
         .expect(field)
         .toHaveText('BPM98.00')
         .expect(field)
@@ -65,18 +66,25 @@ describe('Tempo', () => {
     })
   )
 
-  it.effect('an arrow key begins a turn and moves it a BPM; the turn ends as the focus goes', () =>
+  it.effect("the field's input turns it: a pointer let go ends its own turn, not one by the keys", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TempoNoDeps, {})
       s.shared(TempoShared, 98)
         .shared(TempoHeldShared, Option.none())
-        .keydown(field, 'ArrowUp')
+        .expectMount(TurnInput())
+        .mounted(TurnInput, TurnEvent.Pressed({ pointer: 1, y: 100 }))
+        .expectExact(turn(TurnStep.Begin({ value: 98 })))
+        .resolve(TurnControl, Component.noop)
+        .mounted(TurnInput, TurnEvent.Released({ pointer: 1 }))
+        .expectExact(turn(TurnStep.Release()))
+        .resolve(TurnControl, Component.noop)
+        .mounted(TurnInput, TurnEvent.Keyed({ key: 'ArrowUp' }))
         .expectExact(turn(TurnStep.Begin({ value: 98 })), turn(TurnStep.Move({ value: 99 })))
         .resolve(TurnControl, Component.noop)
         .resolve(TurnControl, Component.noop)
-        .keydown(field, 'Enter')
-        .expectIgnored()
-        .blur(field)
+        .mounted(TurnInput, TurnEvent.Released({ pointer: 1 }))
+        .expectNone()
+        .mounted(TurnInput, TurnEvent.Lost())
         .expectExact(turn(TurnStep.Release()))
         .resolve(TurnControl, Component.noop)
     })

@@ -1,9 +1,9 @@
 import { defaultTempo, maxTempo, minTempo } from '@escapement/engine-description'
 import { HoldTarget } from '@escapement/model'
 import { Number, Option, Schema } from 'effect'
-import { Component, UiSchema } from 'effect/ui'
+import { Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { shownValue, TurnControl, TurnEvent, type TurnScale, Turning, turned, turnHandlers } from '../components/turn'
+import { shownValue, TurnControl, TurnEvent, TurnInput, type TurnScale, Turning, turned } from '../components/turn'
 import { coreShared } from '../queries/core-shared'
 import { ProjectSession } from '../services/session'
 
@@ -51,10 +51,9 @@ export const TempoNoDeps = Html.component({
       return $.evolve({ turning }).run(...steps.map((step) => TurnControl.make({ target: tempo, step })))
     }
   },
-  view: (h, model) => {
+  view: (h) => {
     const value = shownValue(scale, h.reads.tempo, h.reads.held)
     const shown = shownTempo(value)
-    const turn = turnHandlers(model.turning, (event) => TempoMessage.Turned({ event }))
     return h.span
       .class('field tempo')
       .attrs({
@@ -67,15 +66,7 @@ export const TempoNoDeps = Html.component({
         'aria-valuetext': `${shown} BPM`,
         'data-hint': `Tempo ${shown} BPM: in the project. Drag up or down, Shift for hundredths, double-click for ${shownTempo(defaultTempo)}`
       })
-      .on('pointerdown', turn.pointerdown, { capturePointer: true })
-      .on('pointermove', turn.pointermove)
-      .on('pointerup', turn.released)
-      .on('pointercancel', turn.released)
-      .on('keydown', turn.keydown, { preventDefault: true })
-      .on('keyup', turn.keyup)
-      .on('blur', turn.lost)
-      .on('contextmenu', turn.lost)
-      .on('dblclick', turn.dblclick)
+      .onMount(TurnInput().pipe(Mount.map((event) => TempoMessage.Turned({ event }))))
       .children(
         h.span.class('field__name').attr('aria-hidden', 'true').children('BPM'),
         h.span.class('field__value').children(shown)
