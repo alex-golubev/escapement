@@ -1,42 +1,27 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from '@effect/vitest'
-import { createProject, HoldTarget, newWriter, setTempo } from '@escapement/model'
-import { Context, Effect, Exit, Layer, Option, Scope } from 'effect'
+import { HoldTarget } from '@escapement/model'
+import { Context, Effect, Exit, Option, Scope } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
-import { Component } from 'effect/ui'
 import { BrowserHost } from 'effect/ui/html'
-import * as Y from 'yjs'
-import { coreInRegistry } from '../../src/queries/core-shared'
-import { DomainOps, domainOpsLayer } from '../../src/services/domain-ops'
-import { ProjectSession, sessionOf } from '../../src/services/session'
-import { turnsLayer } from '../../src/services/turns'
+import { DomainOps } from '../../src/services/domain-ops'
+import { ProjectSession } from '../../src/services/session'
 import { Tempo } from '../../src/transport/tempo'
+import { tempoCore, withCore } from '../core'
 import { container, until } from '../frames'
 import { listening } from '../listening'
-import { savedIn } from '../saved-in'
 
 /** The tempo's field over a project at 98 BPM, a session behind it that outlasts the field. */
 const mounted = Effect.gen(function* () {
-  const registry = AtomRegistry.make()
-  const doc = new Y.Doc()
-  createProject(doc, newWriter('test'))
-  setTempo(doc, newWriter('test'), 98)
-  const built = yield* Layer.build(
-    Layer.mergeAll(turnsLayer, coreInRegistry<ProjectSession>()).pipe(
-      Layer.provideMerge(domainOpsLayer),
-      Layer.provideMerge(Layer.effect(ProjectSession, sessionOf(savedIn(doc), newWriter('page')))),
-      Layer.provideMerge(Layer.succeed(AtomRegistry.AtomRegistry, registry))
-    )
-  )
-  const session = Context.get(built, ProjectSession)
-  const ops = Context.get(built, DomainOps)
+  const core = yield* tempoCore(98)
+  const registry = Context.get(core, AtomRegistry.AtomRegistry)
+  const session = Context.get(core, ProjectSession)
+  const ops = Context.get(core, DomainOps)
   registry.mount(ops.canUndo)
   const listeners = yield* listening
   const room = yield* container
   const shown = yield* Scope.fork(yield* Effect.scope)
-  yield* BrowserHost.mountEffect(Tempo.pipe(Component.provide(Layer.succeedContext(built))), {}, room).pipe(
-    Scope.provide(shown)
-  )
+  yield* BrowserHost.mountEffect(Tempo, {}, room).pipe(withCore(core), Scope.provide(shown))
   yield* until(() => room.querySelector('.tempo') !== null)
   const field = room.querySelector<HTMLElement>('.tempo')!
   // Its mount listens to a double click last.
