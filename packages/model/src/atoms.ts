@@ -99,7 +99,6 @@ export const followProject = Effect.fnUntraced(function* (doc: Y.Doc) {
       const entryTouched = (id: Id) => entries.forEach((entry) => touched.add(entry(id)))
       events.forEach((event) => {
         const [key] = event.path
-        // biome-ignore lint/plugin/declarative: a Yjs callback, plain JS
         if (key !== undefined) {
           entryTouched(Id(String(key)))
           return
@@ -133,13 +132,12 @@ export const followProject = Effect.fnUntraced(function* (doc: Y.Doc) {
   // Deep observers run at the end of the transaction, before this.
   const readTouched = (transaction: Y.Transaction) => {
     topTouched(transaction)
-    // biome-ignore lint/plugin/declarative: a Yjs callback, plain JS
     if (touched.size === 0) return
     const parts = Array.fromIterable(touched)
     touched.clear()
     // One the registry doesn't hold, nothing reads: refreshing would make it and read it for no one.
     const held = registry.getNodes()
-    Atom.batch(() => parts.forEach((atom) => held.has(atom) && registry.refresh(atom)))
+    Atom.batch(() => parts.filter((atom) => held.has(atom)).forEach((atom) => registry.refresh(atom)))
   }
   yield* Effect.acquireRelease(
     Effect.sync(() => {
