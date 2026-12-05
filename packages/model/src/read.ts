@@ -21,7 +21,7 @@ import {
   strip,
   Tick
 } from '@escapement/engine-description'
-import { Array, Boolean, Option, Order, Predicate, Schema, Struct } from 'effect'
+import { Array, Option, Order, Predicate, Schema, Struct } from 'effect'
 import type * as Y from 'yjs'
 import { firstColour, storedColour } from './colour'
 import {
@@ -67,14 +67,13 @@ const asFound: ReadonlyArray<Replacement> = []
 const read = <A>(value: A, replacements = asFound): Read<A> => ({ value, replacements })
 
 const replacedIf = <A>(value: A, replaced: boolean, replacement: Replacement): Read<A> =>
-  read(value, Boolean.match(replaced, { onTrue: () => [replacement], onFalse: () => asFound }))
+  read(value, replaced ? [replacement] : asFound)
 
 /** The replacements of each read in turn. */
 const replacementsOf = (reads: ReadonlyArray<Read<unknown>>): ReadonlyArray<Replacement> =>
-  Boolean.match(
-    reads.every(({ replacements }) => replacements.length === 0),
-    { onTrue: () => asFound, onFalse: () => reads.flatMap(({ replacements }) => replacements) }
-  )
+  reads.every(({ replacements }) => replacements.length === 0)
+    ? asFound
+    : reads.flatMap(({ replacements }) => replacements)
 
 const mapRead = <A, B>({ value, replacements }: Read<A>, f: (value: A) => B): Read<B> => read(f(value), replacements)
 
@@ -426,14 +425,7 @@ export const readClips = (clips: ProjectMaps['clips'], tracks: ReadonlyArray<Id>
       onSome: (map) => !Predicate.isString(get(map, 'track')) || live.has(get(map, 'track'))
     })
   return mapRead(
-    readEach(
-      idsOf(clips).map((id) =>
-        Boolean.match(seen(id), {
-          onTrue: () => readClip(clips, id),
-          onFalse: () => read(readClip(clips, id).value)
-        })
-      )
-    ),
+    readEach(idsOf(clips).map((id) => (seen(id) ? readClip(clips, id) : read(readClip(clips, id).value)))),
     (found) =>
       Array.sort(
         Array.getSomes(found).filter(({ track }) => live.has(track)),

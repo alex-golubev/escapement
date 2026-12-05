@@ -1,5 +1,5 @@
 import type { Tick } from '@escapement/engine-description'
-import { Array, Boolean, Option, Order } from 'effect'
+import { Array, Option, Order } from 'effect'
 import type { Atom } from 'effect/reactivity'
 import { byContent, type ProjectAtoms } from './atoms'
 import type { Id } from './id'
@@ -18,10 +18,7 @@ export const newListening: Listening = { solo: [] }
 /** Into solo if it wasn't, out if it was. */
 export const toggledSolo = ({ solo, ...rest }: Listening, track: Id): Listening => ({
   ...rest,
-  solo: Boolean.match(solo.includes(track), {
-    onTrue: () => solo.filter((id) => id !== track),
-    onFalse: () => Array.sort([...solo, track], Order.String)
-  })
+  solo: solo.includes(track) ? solo.filter((id) => id !== track) : Array.sort([...solo, track], Order.String)
 })
 
 /**

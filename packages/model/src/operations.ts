@@ -15,7 +15,7 @@ import {
   strip,
   Tick
 } from '@escapement/engine-description'
-import { Array, Boolean, Equal, Number, Option, Order, Predicate, Record, Schema, String } from 'effect'
+import { Array, Equal, Number, Option, Order, Predicate, Record, Schema, String } from 'effect'
 import { generateKeyBetween } from 'fractional-indexing'
 import type * as Y from 'yjs'
 import { type Colour, colourBetween, firstColour } from './colour'
@@ -467,7 +467,7 @@ export const addClip = (doc: Y.Doc, by: Writer, { track, tick }: ClipPlace): Opt
 const boundsOf = ({ tick, ownLength, offset }: Pick<Clip, 'tick' | 'ownLength' | 'offset'>): ClipBounds => ({
   tick,
   ...Option.match(ownLength, { onNone: () => ({}), onSome: (length) => ({ length }) }),
-  ...Boolean.match(offset === 0, { onTrue: () => ({}), onFalse: () => ({ offset }) })
+  ...(offset === 0 ? {} : { offset })
 })
 
 /**
@@ -628,9 +628,5 @@ export const createProject = (doc: Y.Doc, by: Writer, id: Id = newId()): boolean
     set(maps.meta, 'id', id)
     set(maps.meta, 'bpm', defaultTempo)
   }
-  return transact(
-    doc,
-    by,
-    Boolean.match(holdsProject(maps), { onTrue: () => Option.none(), onFalse: () => Option.some(Option.some(create)) })
-  )
+  return transact(doc, by, holdsProject(maps) ? Option.none() : Option.some(Option.some(create)))
 }

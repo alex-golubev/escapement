@@ -1,5 +1,5 @@
 import { ticksPerQuarter } from '@escapement/engine-description'
-import { Boolean, Option } from 'effect'
+import { Option } from 'effect'
 import type { Telemetry } from './telemetry'
 
 /** A read of the board: where the transport was at a frame of the context. */
@@ -24,12 +24,9 @@ export const keepAudible = (
   read: Snapshot,
   heardFrame: number
 ): ReadonlyArray<Snapshot> => {
-  const all = Boolean.match(read.frame === snapshots.at(-1)?.frame, {
-    onTrue: () => snapshots,
-    onFalse: () => [...snapshots, read]
-  })
+  const all = read.frame === snapshots.at(-1)?.frame ? snapshots : [...snapshots, read]
   const heard = all.findLastIndex(({ frame }) => frame <= heardFrame)
-  return Boolean.match(heard > 0, { onTrue: () => all.slice(heard), onFalse: () => all })
+  return heard > 0 ? all.slice(heard) : all
 }
 
 /** Where the transport is heard: its tick, the loop it goes round in, its tempo, and whether it plays. */
@@ -51,10 +48,9 @@ export const heardTick = (
   Option.map(
     Option.fromUndefinedOr(snapshots.findLast(({ frame }) => frame <= heardFrame)),
     ({ playing, tempo, position, loopTicks, frame }) => ({
-      tick: Boolean.match(playing, {
-        onTrue: () => (position + ((heardFrame - frame) * tempo * ticksPerQuarter) / (60 * sampleRate)) % loopTicks,
-        onFalse: () => position
-      }),
+      tick: playing
+        ? (position + ((heardFrame - frame) * tempo * ticksPerQuarter) / (60 * sampleRate)) % loopTicks
+        : position,
       loop: loopTicks,
       tempo,
       playing
