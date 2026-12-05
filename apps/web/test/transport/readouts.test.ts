@@ -34,7 +34,6 @@ const drawn = Effect.gen(function* () {
   yield* BrowserHost.mountEffect(Readouts.pipe(Component.provide(layer)), {}, element)
   // The bar, the time, the load and the master.
   yield* until(() => drawing.mock.calls.length === 4)
-  expect(drawing).toHaveBeenCalledTimes(4)
   const text = (selector: string) => element.querySelector(selector)?.textContent
   return { registry, state, measuring, show, text, element }
 })
@@ -129,7 +128,6 @@ describe('the readouts', () => {
         yield* show(frameOf({ peaks: [0.5, 0] }))
         registry.set(state, EngineState.Starting({ afterFailure: true }))
         yield* until(() => peak() === '−∞ dB')
-        expect(peak()).toBe('−∞ dB')
       }).pipe(Effect.scoped)
   )
 })

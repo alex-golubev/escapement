@@ -70,9 +70,9 @@ describe("the tempo's field", () => {
       expect(field.hasPointerCapture(1)).toBe(true)
       pointer('pointermove', 99, 1, { shiftKey: true })
       yield* until(() => Option.contains(held(), 98.01))
-      // 30 pixels up, 3 a BPM.
+      // 30 pixels up, 3 a BPM: a drag without Shift lands on a whole BPM.
       pointer('pointermove', 69, 1)
-      yield* until(() => Option.contains(held(), 108.01))
+      yield* until(() => Option.contains(held(), 108))
       field.releasePointerCapture(1)
       field.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 1 }))
       yield* until(() => tempo() !== 98)

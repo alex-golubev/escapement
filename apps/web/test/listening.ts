@@ -14,6 +14,9 @@ export const listening = Effect.map(
   (spy) => ({
     /** Waits until `element` listens to `type`. */
     until: (element: Element, type: string) =>
-      until(() => spy.mock.contexts.some((target, at) => target === element && spy.mock.calls[at]?.[0] === type))
+      until(
+        () => spy.mock.contexts.some((target, at) => target === element && spy.mock.calls[at]?.[0] === type),
+        `<${element.localName}> listening to ${type}`
+      )
   })
 )

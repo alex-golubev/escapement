@@ -20,7 +20,7 @@ import {
   setTempo,
   stepTicks
 } from '@escapement/model'
-import { Boolean, Cause, Effect, Equal, Layer, Logger, Option, Schedule, type Scope } from 'effect'
+import { Boolean, Cause, Effect, Equal, Layer, Logger, Option, type Scope } from 'effect'
 import { SecureRandom } from 'effect/crypto'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import * as encoding from 'lib0/encoding'
@@ -32,6 +32,7 @@ import { Page } from '../../src/services/page'
 import { sessionOf } from '../../src/services/session'
 import { presenceMessage, projectChannel, TabChannels, TabMessageBroken, tabSyncOf } from '../../src/services/tab-sync'
 import { turnsOf } from '../../src/services/turns'
+import { until } from '../frames'
 import { savedIn } from '../saved-in'
 
 const by = newWriter('test')
@@ -81,14 +82,6 @@ const logs = () => {
 
 /** A channel name of the test's own, so the tabs of two tests never meet. */
 const freshName = Effect.flatMap(SecureRandom.SecureRandom, (random) => random.uuidV4())
-
-/** Another tab's messages come as tasks of their own. */
-const until = (done: () => boolean) =>
-  Effect.sync(done).pipe(
-    Effect.repeat({ until: (isDone) => isDone, schedule: Schedule.spaced('1 millis') }),
-    Effect.timeout('2 seconds'),
-    Effect.orDie
-  )
 
 /** Long past when a message posted before would have come. */
 const settled = Effect.sleep('50 millis')
