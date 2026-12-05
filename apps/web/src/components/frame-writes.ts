@@ -24,7 +24,6 @@ export const setText = (element: HTMLElement | null, text: string) =>
       )
   )
 
-/** A custom property of the element's style. */
 export const setStyleVar = (element: HTMLElement | null, name: string, value: string) =>
   Option.map(
     Option.filter(Option.fromNullishOr(element), (drawn) => drawn.style.getPropertyValue(name) !== value),

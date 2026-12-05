@@ -2,7 +2,6 @@ import { Boolean, Effect, Function, Number, Option, Queue, Schema, Stream } from
 import { Mount, UiSchema } from 'effect/ui'
 import type { PanelHeight } from '../services/view-store'
 
-/** The keys that move the border. */
 const ArrowKey = Schema.Literals(['ArrowUp', 'ArrowDown'])
 
 /** What the border tells, each length a share of the room the panel has with the middle. */
@@ -13,7 +12,6 @@ export const BorderEvent = UiSchema.TaggedEnum({
   Dragged: { at: Schema.Finite, least: Schema.Finite },
   /** Let go, or the browser took the pointer. */
   LetGo: {},
-  /** An arrow key. */
   Keyed: { key: ArrowKey, least: Schema.Finite },
   DoubleClicked: {}
 })
