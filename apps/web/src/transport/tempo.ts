@@ -29,10 +29,8 @@ const scale: TurnScale = {
   default: defaultTempo
 }
 
-/** As the field shows it, to the hundredth. */
 const shownTempo = (bpm: number) => bpm.toFixed(2)
 
-/** The project's tempo. */
 export const TempoShared = coreShared('Tempo', Schema.Finite, ProjectSession, (session, get) =>
   get(session.project.tempo)
 )
