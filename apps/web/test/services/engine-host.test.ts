@@ -22,13 +22,13 @@ import {
   noHolds,
   stepTicks
 } from '@escapement/model'
-import { Boolean, Cause, Effect, Fiber, Layer, Option } from 'effect'
+import { Boolean, Cause, Effect, Fiber, Layer, Logger, Option } from 'effect'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import { TestClock } from 'effect/testing'
 import { expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { AudioOutput, type OutputContext } from '../../src/services/audio-output'
-import { EngineHost, EngineModule, EngineState, engineHostLayer, type Restarts } from '../../src/services/engine-host'
+import { EngineHost, EngineModule, EngineState, engineHostLayer } from '../../src/services/engine-host'
 import { LoadClocks } from '../../src/services/load-clocks'
 import { preferencesLayer } from '../../src/services/preferences'
 import { CannotReopen, PageReopen, type Taken } from '../../src/services/reopen'
@@ -118,6 +118,8 @@ interface Hosting {
   /** Whether the page is in sight. */
   readonly seen: Atom.Writable<boolean>
   readonly interrupt: () => void
+  /** What the page logged, in order. */
+  readonly logged: () => ReadonlyArray<Logger.Options<unknown>>
 }
 
 interface Options {
@@ -174,6 +176,7 @@ const hosted = (
   const reopen = vi.fn<(kept: Taken) => void>()
   /** Each audio ping of the page, which reaches the engine unless the test made it miss. */
   const audioPing = vi.fn((ping: Effect.Effect<void>) => ping)
+  const log = vi.fn<(options: Logger.Options<unknown>) => void>()
   const clockStarted = vi.fn()
   const clockEnded = vi.fn()
   const seen = Atom.make(true)
@@ -221,7 +224,7 @@ const hosted = (
             )
         }
       }),
-    library: () => library
+    library
   }
   const layer = engineHostLayer.pipe(
     Layer.provideMerge(Layer.effect(ProjectSession, sessionOf(savedIn(doc), newWriter('page')))),
@@ -249,7 +252,8 @@ const hosted = (
         })
       )
     ),
-    Layer.provideMerge(TestClock.layer())
+    Layer.provideMerge(TestClock.layer()),
+    Layer.provideMerge(Logger.layer([Logger.make(log)]))
   )
   return Effect.gen(function* () {
     const registry = yield* AtomRegistry.AtomRegistry
@@ -269,7 +273,8 @@ const hosted = (
         running: clockStarted.mock.calls.length - clockEnded.mock.calls.length
       }),
       seen,
-      interrupt
+      interrupt,
+      logged: () => log.mock.calls.map(([options]) => options)
     })
   }).pipe(Effect.provide(layer), Effect.provideService(AtomRegistry.AtomRegistry, AtomRegistry.make()))
 }
@@ -316,11 +321,23 @@ const seenState = (state: EngineState) =>
     Hung: ({ error }) => ({ _tag: 'Hung', error })
   })
 
-/** The restarts, with the error of the last failure. */
-const seenRestarts = ({ count, last }: Restarts) => ({
-  count,
-  last: Option.getOrUndefined(Option.map(last, errorOf))
-})
+/** The errors of the failures the page logged, in order. */
+const failures = ({ logged }: Hosting) =>
+  logged()
+    .filter(({ logLevel, cause }) => logLevel === 'Error' && cause.reasons.length > 0)
+    .map(({ cause }) => errorOf(cause))
+
+/** The words of what the page logged at the level, in order. */
+const messages = ({ logged }: Hosting, level: Logger.Options<unknown>['logLevel']) =>
+  logged()
+    .filter(({ logLevel }) => logLevel === level)
+    .map(({ message }) => message)
+
+/** How long each time the sound took to come back after a failure, as the page logged it. */
+const cameBack = (hosting: Hosting) =>
+  messages(hosting, 'Info')
+    .flat()
+    .filter((words) => typeof words === 'string' && words.startsWith('The sound came back'))
 
 /** An error as the engine reports one, by its kind and message. */
 const reported = (_tag: string, message: unknown) => expect.objectContaining({ _tag, message })
@@ -573,29 +590,29 @@ test("a panic of the audio thread: the watchdog makes a new engine, which plays 
       first.blocks(100)
       playsFromTheStart(yield* panicked(hosting, first, 2))
       expect(registry.get(host.transport)).toBe('playing')
-      expect(seenRestarts(registry.get(host.restarts))).toEqual({
-        count: 1,
-        last: panicError('Processor', 'PanicAudio 1')
-      })
+      expect(failures(hosting)).toEqual([panicError('Processor', 'PanicAudio 1')])
     })
   ))
 
-test('after a panic, the page shows how long from learning of it until the new engine plays', () =>
+test('after a panic, the page logs how long from learning of it until the new engine plays', () =>
   hosting((hosting) =>
     Effect.gen(function* () {
-      const { host, registry } = hosting
       const first = yield* playing(hosting)
       const second = yield* panicked(hosting, first, 2)
       // Not until it plays.
       yield* TestClock.adjust('10 millis')
-      expect(registry.get(host.restarts).backInMs).toEqual(Option.none())
+      expect(cameBack(hosting)).toEqual([])
       playsFromTheStart(second)
       yield* TestClock.adjust('2 millis')
-      yield* until(() => Option.isSome(registry.get(host.restarts).backInMs))
-      expect(registry.get(host.restarts).backInMs).toEqual(Option.some(12))
-      // The next failure takes it away: the sound is gone again.
-      yield* panicked(hosting, second, 3)
-      expect(registry.get(host.restarts).backInMs).toEqual(Option.none())
+      yield* until(() => cameBack(hosting).length === 1)
+      expect(cameBack(hosting)).toEqual(['The sound came back 12 ms after the failure'])
+      // Each failure its own.
+      const third = yield* panicked(hosting, second, 3)
+      yield* TestClock.adjust('4 millis')
+      playsFromTheStart(third)
+      yield* TestClock.adjust('4 millis')
+      yield* until(() => cameBack(hosting).length === 2)
+      expect(cameBack(hosting)[1]).toBe('The sound came back 8 ms after the failure')
     })
   ))
 
@@ -603,25 +620,27 @@ test('the time back counts from the first failure, however many new engines fail
   hosting(
     (hosting) =>
       Effect.gen(function* () {
-        const { host, registry } = hosting
         const first = yield* playing(hosting)
-        yield* host.panicAudio
+        yield* hosting.host.panicAudio
         first.blocks(1)
         yield* until(() => hosting.starts() === 2)
         yield* TestClock.adjust('10 seconds')
         const third = yield* ready(hosting, 2)
         playsFromTheStart(third)
         yield* TestClock.adjust('4 millis')
-        yield* until(() => Option.isSome(registry.get(host.restarts).backInMs))
-        expect(registry.get(host.restarts)).toMatchObject({ count: 2, backInMs: Option.some(10_004) })
+        yield* until(() => cameBack(hosting).length === 1)
+        expect([failures(hosting).length, cameBack(hosting)]).toEqual([
+          2,
+          ['The sound came back 10004 ms after the failure']
+        ])
       }),
     { startHangs: (attempt) => attempt === 2 }
   ))
 
-test('a failure while the arrangement is stopped shows no time back: no sound went', () =>
+test('a failure while the arrangement is stopped logs no time back: no sound went', () =>
   hosting((hosting) =>
     Effect.gen(function* () {
-      const { host, registry } = hosting
+      const { host } = hosting
       const first = yield* ready(hosting, 1)
       hosting.wake()
       yield* host.panicAudio
@@ -631,22 +650,18 @@ test('a failure while the arrangement is stopped shows no time back: no sound we
       second.settle()
       second.blocks(1)
       yield* TestClock.adjust('1 second')
-      expect(registry.get(host.restarts).count).toBe(1)
-      expect(registry.get(host.restarts).backInMs).toEqual(Option.none())
+      expect([failures(hosting).length, cameBack(hosting)]).toEqual([1, []])
     })
   ))
 
 test('a panic of the build thread: the watchdog makes a new engine, which plays on', () =>
   hosting((hosting) =>
     Effect.gen(function* () {
-      const { host, registry } = hosting
+      const { host } = hosting
       yield* playing(hosting)
       yield* host.panicBuild
       playsFromTheStart(yield* ready(hosting, 2))
-      expect(seenRestarts(registry.get(host.restarts))).toEqual({
-        count: 1,
-        last: panicError('BuildThread', 'PanicBuild 1')
-      })
+      expect(failures(hosting)).toEqual([panicError('BuildThread', 'PanicBuild 1')])
     })
   ))
 
@@ -660,7 +675,6 @@ test('on the third failure within a minute the watchdog gives up and the arrange
       const third = yield* panicked(hosting, second, 3)
       playsFromTheStart(third)
       yield* TestClock.adjust('29 seconds')
-      expect(registry.get(host.restarts).backInMs).toEqual(Option.some(expect.any(Number)))
       yield* host.panicAudio
       third.blocks(1)
       yield* until(() => registry.get(host.state)._tag === 'Failed')
@@ -670,46 +684,35 @@ test('on the third failure within a minute the watchdog gives up and the arrange
         gaveUp: 'often'
       })
       expect(registry.get(host.transport)).toBe('stopped')
-      // Gone again, and not coming back.
-      expect(registry.get(host.restarts)).toMatchObject({ count: 2 })
-      expect(registry.get(host.restarts).backInMs).toEqual(Option.none())
-      expect(hosting.started()).toHaveLength(3)
+      expect([failures(hosting).length, hosting.started().length]).toEqual([3, 3])
     })
   ))
 
 test('failures more than a minute apart never add up to giving up', () =>
   hosting((hosting) =>
     Effect.gen(function* () {
-      const { host, registry } = hosting
       const first = yield* playing(hosting)
       const second = yield* panicked(hosting, first, 2)
       yield* TestClock.adjust('30 seconds')
       const third = yield* panicked(hosting, second, 3)
       yield* TestClock.adjust('31 seconds')
       playsFromTheStart(yield* panicked(hosting, third, 4))
-      expect(registry.get(host.restarts).count).toBe(3)
+      expect(failures(hosting)).toHaveLength(3)
     })
   ))
 
-test("a failed engine's events stay on the list, and the next engine's are numbered on", () =>
+test("the engine's events are logged as warnings, with the event", () =>
   hosting((hosting) =>
     Effect.gen(function* () {
-      const { host, registry } = hosting
-      /** The engine refuses both, and the page reads its events. */
-      const refused = (engine: Started, count: number) =>
-        Effect.gen(function* () {
-          yield* host.sendBadCommand
-          engine.blocks(1)
-          yield* TestClock.adjust('1 second')
-          yield* until(() => registry.get(host.events).length === count)
-        })
       const first = yield* playing(hosting)
-      yield* refused(first, 2)
-      const before = registry.get(host.events)
-      const second = yield* panicked(hosting, first, 2)
-      yield* refused(second, 4)
-      expect(registry.get(host.events).slice(2)).toEqual(before)
-      expect(registry.get(host.events).map(({ number }) => number)).toEqual([4, 3, 2, 1])
+      yield* hosting.host.sendBadCommand
+      first.blocks(1)
+      yield* TestClock.adjust('1 second')
+      yield* until(() => messages(hosting, 'Warn').length === 2)
+      expect(messages(hosting, 'Warn')).toEqual([
+        ['The engine refused an edit', expect.objectContaining({ _tag: 'EditRejected', reason: 'UnknownTarget' })],
+        ['The engine refused a command', expect.objectContaining({ _tag: 'CommandRejected', reason: 'UnknownTarget' })]
+      ])
     })
   ))
 
@@ -717,14 +720,13 @@ test('a new engine that fails to start in place of a failed one is one more fail
   hosting(
     (hosting) =>
       Effect.gen(function* () {
-        const { host, registry } = hosting
         const first = yield* playing(hosting)
         playsFromTheStart(yield* panicked(hosting, first, 2))
         expect(hosting.starts()).toBe(3)
-        expect(seenRestarts(registry.get(host.restarts))).toEqual({
-          count: 2,
-          last: startError(expect.objectContaining({ message: 'No shared memory' }))
-        })
+        expect(failures(hosting)).toEqual([
+          panicError('Processor', 'PanicAudio 1'),
+          startError(expect.objectContaining({ message: 'No shared memory' }))
+        ])
       }),
     { starts: (attempt) => attempt !== 2 }
   ))
@@ -742,7 +744,7 @@ test("an engine that can't start isn't tried again", () =>
         })
         yield* Effect.yieldNow
         expect(hosting.starts()).toBe(1)
-        expect(registry.get(host.restarts).count).toBe(0)
+        expect(failures(hosting)).toEqual([startError(expect.objectContaining({ message: 'No shared memory' }))])
       }),
     { starts: () => false }
   ))
@@ -773,12 +775,12 @@ const streamLost = (hosting: Hosting, engine: Started, next: number) =>
 test("a lost command stream: the watchdog makes a new engine, which plays on and takes the page's edits again", () =>
   hosting((hosting) =>
     Effect.gen(function* () {
-      const { host, registry } = hosting
+      const { host } = hosting
       const first = yield* playing(hosting)
       first.blocks(100)
       const second = yield* streamLost(hosting, first, 2)
       playsFromTheStart(second)
-      expect(seenRestarts(registry.get(host.restarts))).toEqual({ count: 1, last: streamLostError })
+      expect(failures(hosting)).toEqual([streamLostError])
       yield* host.togglePlay
       second.blocks(1)
       expect(second.engine.readTelemetry()).toMatchObject({ playing: false })
@@ -823,7 +825,6 @@ test('a stream lost before the first Play takes Play with it, and the new engine
 const takenAfterHang = (hangs: ReadonlyArray<number>): Taken => ({
   hangs,
   playing: true,
-  restarts: hangs.length,
   hang: 'The audio thread stopped answering'
 })
 
@@ -865,7 +866,9 @@ test('on the third hang within a minute the page stays, stopped, with no new eng
         // Played on without a click.
         const first = yield* ready(hosting, 1)
         expect(registry.get(host.transport)).toBe('playing')
-        expect(seenRestarts(registry.get(host.restarts))).toEqual({ count: 2, last: audioHung })
+        expect(messages(hosting, 'Warn')).toEqual([
+          ['The page reopened after its audio thread hung: The audio thread stopped answering']
+        ])
         first.settle()
         first.blocks(10)
         yield* hangAudio(hosting)
@@ -886,7 +889,7 @@ test('hangs more than a minute apart never add up to staying', () =>
         first.settle()
         first.blocks(10)
         yield* hangAudio(hosting)
-        expect(hosting.reopens()).toEqual([{ ...takenAfterHang([expect.any(Number)]), restarts: 3 }])
+        expect(hosting.reopens()).toEqual([takenAfterHang([expect.any(Number)])])
       }),
     { running: true, taken: takenAfterHang([-58_000, -57_500]) }
   ))
@@ -916,17 +919,14 @@ test('a page reopened after a hang plays on if it played and its context runs; a
 test('a hang of the build thread: the watchdog makes a new engine, which plays on', () =>
   hosting((hosting) =>
     Effect.gen(function* () {
-      const { host, registry } = hosting
+      const { host } = hosting
       const first = yield* playing(hosting)
       yield* host.hangBuild
       yield* TestClock.adjust('6 seconds')
       playsFromTheStart(yield* ready(hosting, 2))
       expect(first.abandoned()).toBe(false)
       expect(hosting.reopens()).toEqual([])
-      expect(seenRestarts(registry.get(host.restarts))).toEqual({
-        count: 1,
-        last: reported('BuildThreadHung', 'The build thread stopped answering')
-      })
+      expect(failures(hosting)).toEqual([reported('BuildThreadHung', 'The build thread stopped answering')])
     })
   ))
 

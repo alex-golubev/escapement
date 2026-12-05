@@ -49,7 +49,6 @@ import { AudioThreadHung, type BuildThreadHung, hangs, startInTime } from './han
 import { LoadClocks } from './load-clocks'
 import { Preferences } from './preferences'
 import { PageReopen } from './reopen'
-import { manifestLines, type SampleLine, type ShowSample, withStatus } from './samples'
 import { ProjectSession } from './session'
 
 /** How an engine's run fails, besides a bug. */
@@ -70,22 +69,6 @@ export type EngineState = Data.TaggedEnum<{
 }>
 
 export const EngineState = Data.taggedEnum<EngineState>()
-
-/** What the watchdog has done since the page opened, or since the tab did, if the page reopened after a hang. */
-export interface Restarts {
-  /** Times it started a new engine after a failure, or reopened the page. */
-  readonly count: number
-  /** Why the engine failed before the last of them; none before the first. */
-  readonly last: Option.Option<Cause.Cause<RunFailure>>
-  /** Milliseconds from the page learning of the last failure to the new engine playing; none until it plays. */
-  readonly backInMs: Option.Option<number>
-}
-
-/** An engine event as the page lists it: the number tells it apart from the same event again. */
-export interface ShownEvent {
-  readonly number: number
-  readonly event: EngineEvent
-}
 
 /** What a frame draws, read once per frame. */
 export interface Frame {
@@ -123,7 +106,6 @@ export type Transport = typeof Transport.Type
 export interface EngineHost {
   /** Failed once the watchdog gives up; hung for good once the page no longer reopens. */
   readonly state: Atom.Atom<EngineState>
-  readonly restarts: Atom.Atom<Restarts>
   /** Whether the engine's context runs: asleep until Play wakes it, unless the browser lets it run at once. */
   readonly awake: Atom.Atom<boolean>
   /** Each engine plays the arrangement as this says. */
@@ -148,9 +130,6 @@ export interface EngineHost {
   readonly hangBuild: Effect.Effect<void>
   /** Breaks the engine's command stream, for the watchdog to recover from. */
   readonly breakStream: Effect.Effect<void>
-  readonly samples: Atom.Atom<ReadonlyArray<SampleLine>>
-  /** The newest events first, since the page opened: an engine's stay after it fails, to show what came before. */
-  readonly events: Atom.Atom<ReadonlyArray<ShownEvent>>
   /** Cheap enough for every frame; none without an engine. */
   readonly frame: () => Frame | undefined
   readonly measuring: Atom.Atom<Measuring>
@@ -172,8 +151,12 @@ export const engineModuleLayer = Layer.effect(
   Effect.map(Effect.forkScoped(compileEngine), (compiling) => ({ module: Fiber.join(compiling) }))
 )
 
-/** Newest first. */
-const shownEvents = 8
+/** What the page logs of each engine event, with the event. */
+const eventText: Record<EngineEvent['_tag'], string> = {
+  CommandRejected: 'The engine refused a command',
+  EditRejected: 'The engine refused an edit',
+  CommandStreamLost: 'The engine lost the command stream'
+}
 
 /** A device edit and a live edit for node 0, a handle the compiler never hands out: both refused. */
 const badEdits: Transaction = {
@@ -226,6 +209,11 @@ export const engineHostLayer = Layer.effect(
     const clocks = yield* LoadClocks
     const { measureLoad: measureOn, setMeasureLoad } = yield* Preferences
     const { taken, reopen } = yield* PageReopen
+    // The page before logged it too, but its console went with it.
+    yield* Option.match(taken, {
+      onNone: () => Effect.void,
+      onSome: ({ hang }) => Effect.logWarning(`The page reopened after its audio thread hung: ${hang}`)
+    })
     // A page reopened after a hang starts in place of the engine that hung.
     const state = Atom.make<EngineState>(EngineState.Starting({ afterFailure: Option.isSome(taken) })).pipe(
       Atom.keepAlive
@@ -248,23 +236,8 @@ export const engineHostLayer = Layer.effect(
     /** The position put at the arrangement's start, by a press after the last, 0 left out as no press. */
     const backToStart = () =>
       registry.update(place, ({ press }) => ({ press: PlacePress((press % (2 ** 32 - 1)) + 1), tick: Tick(0) }))
-    const samples = Atom.make(manifestLines).pipe(Atom.keepAlive)
-    const events = Atom.make<ReadonlyArray<ShownEvent>>([]).pipe(Atom.keepAlive)
-    const restarts = Atom.make<Restarts>(
-      Option.match(taken, {
-        onNone: () => ({ count: 0, last: Option.none(), backInMs: Option.none() }),
-        onSome: ({ restarts, hang }) => ({
-          count: restarts,
-          last: Option.some(Cause.fail(new AudioThreadHung({ message: hang }))),
-          backInMs: Option.none()
-        })
-      })
-    ).pipe(Atom.keepAlive)
     const current = Atom.make(Option.none<Run>()).pipe(Atom.keepAlive)
 
-    const show: ShowSample = (name, status) =>
-      Effect.sync(() => registry.update(samples, (lines) => withStatus(lines, name, status)))
-    const sounds = library(show)
     const stats = Option.getOrUndefined(playbackStatsOf(context))
 
     /** Whether the context runs: the compiler holds its changes while it doesn't. */
@@ -320,7 +293,7 @@ export const engineHostLayer = Layer.effect(
      */
     const silentSince = yield* Ref.make(Option.none<bigint>())
 
-    /** How long since `since` once the engine plays; nothing if the arrangement stops first. */
+    /** Logs how long since `since` once the engine plays; nothing if the arrangement stops first. */
     const backIn = (engine: OutputEngine, since: bigint) => {
       const plays = () => engine.readTelemetry()?.playing === true
       return Effect.void.pipe(
@@ -329,9 +302,7 @@ export const engineHostLayer = Layer.effect(
         Effect.andThen(
           Clock.monotonicTimeNanos.pipe(
             Effect.flatMap((now) =>
-              Effect.sync(() =>
-                registry.update(restarts, (counted) => ({ ...counted, backInMs: Option.some(millisSince(since, now)) }))
-              )
+              Effect.logInfo(`The sound came back ${Math.round(millisSince(since, now))} ms after the failure`)
             ),
             Effect.when(Effect.sync(plays))
           )
@@ -346,7 +317,6 @@ export const engineHostLayer = Layer.effect(
       Effect.gen(function* () {
         registry.set(state, EngineState.Starting({ afterFailure }))
         const number = yield* Ref.updateAndGet(engines, (count) => count + 1)
-        registry.set(samples, manifestLines)
         const engine = yield* startInTime(startEngine(module))
         // From the compiler's sending, which isn't Effect's.
         const warn = yield* FiberSet.makeRuntime<never>()
@@ -355,7 +325,7 @@ export const engineHostLayer = Layer.effect(
           project,
           { listening, holds: played, playing, place, auditions },
           { send, storeSample: engine.storeSample, evictSample: engine.evictSample, running },
-          sounds
+          library
         )
         const tickHeard = heardTickReader(context)
         const dspLoadOf = dspLoadReader(engine.loadClock, context.sampleRate)
@@ -388,13 +358,7 @@ export const engineHostLayer = Layer.effect(
             onSome: (since) => Effect.asVoid(Effect.forkScoped(backIn(engine, since)))
           })
         )
-        const eventLog = Stream.runForEach(engine.events, (event) =>
-          Effect.sync(() =>
-            registry.update(events, (shown) =>
-              [{ number: (shown[0]?.number ?? 0) + 1, event }, ...shown].slice(0, shownEvents)
-            )
-          )
-        )
+        const eventLog = Stream.runForEach(engine.events, (event) => Effect.logWarning(eventText[event._tag], event))
         // A failure to read events is a bug and stops the engine.
         yield* Effect.raceAllFirst([engine.failure, eventLog, compiler.failure, hangs(engine, context)])
         // None of them ends but by failing; one that did would leave the page without an engine.
@@ -416,11 +380,10 @@ export const engineHostLayer = Layer.effect(
         const now = yield* Clock.currentTimeMillis
         const before = Option.match(taken, { onNone: () => [], onSome: ({ hangs }) => hangs })
         const recent = [...before.filter((at) => now - at < hangWindowMillis), now]
-        const restarted = registry.get(restarts).count + 1
         yield* Boolean.match(recent.length >= failureLimit, {
           onTrue: () => halt,
           onFalse: () =>
-            reopen({ hangs: recent, playing: registry.get(playing), restarts: restarted, hang: error.message }).pipe(
+            reopen({ hangs: recent, playing: registry.get(playing), hang: error.message }).pipe(
               Effect.catch((cannot) =>
                 Effect.logError("The page couldn't reopen after the hang", cannot).pipe(Effect.andThen(halt))
               )
@@ -446,13 +409,8 @@ export const engineHostLayer = Layer.effect(
                 // Unlike the time of day, it never jumps.
                 Effect.andThen(Clock.monotonicTimeNanos),
                 Effect.tap((now) =>
-                  Effect.andThen(
-                    Effect.sync(() =>
-                      registry.update(restarts, (counted) => ({ ...counted, backInMs: Option.none() }))
-                    ),
-                    Ref.update(silentSince, (since) =>
-                      Option.orElse(since, () => Option.liftPredicate(now, () => registry.get(playing)))
-                    )
+                  Ref.update(silentSince, (since) =>
+                    Option.orElse(since, () => Option.liftPredicate(now, () => registry.get(playing)))
                   )
                 ),
                 Effect.flatMap((now) => {
@@ -460,17 +418,7 @@ export const engineHostLayer = Layer.effect(
                   const restart = () =>
                     Boolean.match(recent.length >= failureLimit, {
                       onTrue: () => giveUp(cause, 'often'),
-                      onFalse: () =>
-                        Effect.andThen(
-                          Effect.sync(() =>
-                            registry.update(restarts, (counted) => ({
-                              ...counted,
-                              count: counted.count + 1,
-                              last: Option.some(cause)
-                            }))
-                          ),
-                          watched(module, recent, true)
-                        )
+                      onFalse: () => watched(module, recent, true)
                     })
                   return Option.match(Cause.findErrorOption(cause), {
                     // A bug.
@@ -555,7 +503,6 @@ export const engineHostLayer = Layer.effect(
 
     return {
       state,
-      restarts,
       awake: running,
       transport,
       // As the buttons: an engine that isn't ready isn't pressed.
@@ -576,8 +523,6 @@ export const engineHostLayer = Layer.effect(
       breakStream: withRun((run) =>
         Effect.flatMap(Effect.sync(run.breakStream), (written) => ringFull.pipe(Effect.when(Effect.succeed(!written))))
       ),
-      samples,
-      events,
       frame: () => Option.getOrUndefined(Option.map(registry.get(current), ({ frame }) => frame())),
       measuring,
       toggleMeasuring: Effect.suspend(() => setMeasureLoad(!registry.get(measureOn))).pipe(

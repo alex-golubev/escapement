@@ -1,7 +1,6 @@
 import type { SoundLibrary } from '@escapement/compiler'
 import type { Engine, EngineStartError, WithPlaybackStats } from '@escapement/engine'
 import { Context, type Effect, type Scope } from 'effect'
-import type { ShowSample } from './samples'
 
 /** What the page needs of its audio context: one that runs in real time, waking when resumed. */
 export type OutputContext = Pick<
@@ -24,7 +23,7 @@ export interface AudioOutput {
   readonly context: OutputContext
   /** Plays on the context while the scope is open. */
   readonly startEngine: (module: WebAssembly.Module) => Effect.Effect<OutputEngine, EngineStartError, Scope.Scope>
-  readonly library: (show: ShowSample) => SoundLibrary
+  readonly library: SoundLibrary
 }
 
 export const AudioOutput = Context.Service<AudioOutput>('AudioOutput')

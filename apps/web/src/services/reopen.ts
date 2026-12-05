@@ -4,9 +4,7 @@ export const Taken = Schema.Struct({
   /** When the audio thread hung, in milliseconds of the time of day: the page's own clocks start afresh with it. */
   hangs: Schema.Array(Schema.Finite),
   playing: Schema.Boolean,
-  /** As `Restarts` will show them. */
-  restarts: Schema.Int,
-  /** What the hang said: the reopened page shows it as the last restart's reason. */
+  /** What the hang said, for the reopened page to log. */
   hang: Schema.String
 })
 

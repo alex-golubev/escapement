@@ -9,7 +9,6 @@ import { PageReopen, type Taken } from '../../src/services/reopen'
 const taken: Taken = {
   hangs: [1000],
   playing: true,
-  restarts: 2,
   hang: 'The audio thread stopped answering'
 }
 
