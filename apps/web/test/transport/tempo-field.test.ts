@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from '@effect/vitest'
 import { createProject, HoldTarget, newWriter, setTempo } from '@escapement/model'
-import { Context, Effect, Layer, Option } from 'effect'
+import { Context, Effect, Exit, Layer, Option, Scope } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
 import { Component } from 'effect/ui'
 import { BrowserHost } from 'effect/ui/html'
 import * as Y from 'yjs'
 import { coreInRegistry } from '../../src/queries/core-shared'
-import { domainOpsLayer } from '../../src/services/domain-ops'
+import { DomainOps, domainOpsLayer } from '../../src/services/domain-ops'
 import { ProjectSession, sessionOf } from '../../src/services/session'
 import { turnsLayer } from '../../src/services/turns'
 import { Tempo } from '../../src/transport/tempo'
@@ -15,7 +15,7 @@ import { container, until } from '../frames'
 import { listening } from '../listening'
 import { savedIn } from '../saved-in'
 
-/** The tempo's field over a project at 98 BPM, a session behind it. */
+/** The tempo's field over a project at 98 BPM, a session behind it that outlasts the field. */
 const mounted = Effect.gen(function* () {
   const registry = AtomRegistry.make()
   const doc = new Y.Doc()
@@ -29,9 +29,14 @@ const mounted = Effect.gen(function* () {
     )
   )
   const session = Context.get(built, ProjectSession)
+  const ops = Context.get(built, DomainOps)
+  registry.mount(ops.canUndo)
   const listeners = yield* listening
   const room = yield* container
-  yield* BrowserHost.mountEffect(Tempo.pipe(Component.provide(Layer.succeedContext(built))), {}, room)
+  const shown = yield* Scope.fork(yield* Effect.scope)
+  yield* BrowserHost.mountEffect(Tempo.pipe(Component.provide(Layer.succeedContext(built))), {}, room).pipe(
+    Scope.provide(shown)
+  )
   yield* until(() => room.querySelector('.tempo') !== null)
   const field = room.querySelector<HTMLElement>('.tempo')!
   // Its mount listens to a double click last.
@@ -48,7 +53,10 @@ const mounted = Effect.gen(function* () {
       told(new KeyboardEvent(type, { key, bubbles: true, cancelable: true, ...held })),
     told,
     tempo: () => registry.get(session.project.tempo),
-    held: () => registry.get(session.held(HoldTarget.Tempo()))
+    held: () => registry.get(session.held(HoldTarget.Tempo())),
+    ops,
+    canUndo: () => registry.get(ops.canUndo),
+    unmount: Scope.close(shown, Exit.void)
   }
 })
 
@@ -125,6 +133,22 @@ describe("the tempo's field", () => {
       told(new MouseEvent('dblclick', { bubbles: true }))
       yield* until(() => tempo() !== 109)
       expect(tempo()).toBe(120)
+    }).pipe(Effect.scoped)
+  )
+
+  it.live('removed mid-turn, it lets go: its last value goes into the project, and undo works again', () =>
+    Effect.gen(function* () {
+      const { pointer, held, tempo, ops, canUndo, unmount } = yield* mounted
+      // A step of its own to undo: undo goes quiet while it turns.
+      ops.setTempo(100)
+      expect(canUndo()).toBe(true)
+      pointer('pointerdown', 100, 1)
+      pointer('pointermove', 70, 1)
+      yield* until(() => Option.contains(held(), 110))
+      expect(canUndo()).toBe(false)
+      yield* unmount
+      yield* until(() => tempo() !== 100)
+      expect([tempo(), held(), canUndo()]).toEqual([110, Option.none(), true])
     }).pipe(Effect.scoped)
   )
 })

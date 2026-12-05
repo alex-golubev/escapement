@@ -1,6 +1,6 @@
 import { heldTarget } from '@escapement/model'
 import { Boolean, Effect, Function, Number, Option, Queue, Record, Schema, Stream } from 'effect'
-import { Command, Mount, UiSchema } from 'effect/ui'
+import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Turns } from '../services/turns'
 import { logged } from './logged'
 
@@ -29,7 +29,7 @@ export const shownValue = (scale: TurnScale, value: number, held: Option.Option<
     { minimum: scale.value(scale.range.minimum), maximum: scale.value(scale.range.maximum) }
   )
 
-/** One step of a control's turn, as `Turns` takes it. */
+/** One step of a control's turn, as its `Control` takes it. */
 export const TurnStep = UiSchema.TaggedEnum({
   Begin: { value: Schema.Finite },
   Move: { value: Schema.Finite },
@@ -43,25 +43,29 @@ export class TurnControl extends Command.Service<TurnControl>()('components/Turn
   args: { target: heldTarget, step: TurnStep },
   mode: 'queue',
   group: ['target']
-}) {
-  static readonly layer = this.toLayer(
+}) {}
+
+/** A component's turns through `TurnControl`: each instance its own control, letting go of its turn as it goes. */
+export const withTurnControl = Component.provide(
+  TurnControl.toLayer(
     Effect.map(
-      Turns,
-      (turns) =>
+      Effect.flatMap(Turns, (turns) => turns.control),
+      (control) =>
         ({ target, step }) =>
           logged(
             Effect.sync(() =>
               TurnStep.match(step, {
-                Begin: ({ value }) => turns.begin(target, value),
-                Move: ({ value }) => turns.move(target, value),
-                Release: () => turns.release(target),
-                Set: ({ value }) => turns.set(target, value)
+                Begin: ({ value }) => control.begin(target, value),
+                Move: ({ value }) => control.move(target, value),
+                Release: () => control.release(target),
+                Set: ({ value }) => control.set(target, value)
               })
             )
           )
     )
-  )
-}
+  ),
+  { local: true }
+)
 
 /** Who turns it: a pointer, by its ID, or the keys while one is held down. */
 const Turner = Schema.Union([Schema.Finite, Schema.Literal('keys')])
@@ -113,7 +117,7 @@ const keyMoves: Record.ReadonlyRecord<string, KeyMove> = {
   End: ({ range }) => range.maximum
 }
 
-/** A control's turn after an event, and the steps it takes `Turns` through. */
+/** A control's turn after an event, and the steps it takes its `Control` through. */
 export interface Turned {
   readonly turning: Option.Option<Turning>
   readonly steps: ReadonlyArray<TurnStep>
@@ -144,7 +148,7 @@ export const turned = (scale: TurnScale, shown: number, turning: Option.Option<T
       onSome: () => ({ turning: Option.none(), steps: [TurnStep.Release()] })
     })
   return TurnEvent.match(event, {
-    // `Turns` ends a turn going first: one whose release was lost outside the page ends here.
+    // Its `Control` ends a turn going first: one whose release was lost outside the page ends here.
     Pressed: ({ pointer, y }) => ({
       turning: Option.some(begin(pointer, y)),
       steps: [TurnStep.Begin({ value: shown })]
