@@ -1,7 +1,6 @@
 import { heldTarget } from '@escapement/model'
-import { Boolean, Effect, Number, Option, Record, Schema } from 'effect'
-import { Command, UiSchema } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
+import { Boolean, Effect, Function, Number, Option, Queue, Record, Schema, Stream } from 'effect'
+import { Command, Mount, UiSchema } from 'effect/ui'
 import { Turns } from '../services/turns'
 import { logged } from './logged'
 
@@ -191,47 +190,72 @@ export const turned = (scale: TurnScale, shown: number, turning: Option.Option<T
   })
 }
 
-/** What a turn reads of a pointer's event. */
-type Pointer = Pick<Html.PointerPayload, 'button' | 'pointerId' | 'y' | 'shift'>
-
-/** What a turn reads of a key's event. */
-type Key = Pick<Html.KeyPayload, 'key' | 'alt' | 'ctrl' | 'meta'>
-
 /** A key that turns the control: with Alt, Ctrl or Cmd, it is the browser's or the system's. */
-const turningKey = ({ key, alt, ctrl, meta }: Key) => Record.has(keyMoves, key) && !(alt || ctrl || meta)
+const turningKey = ({ key, altKey, ctrlKey, metaKey }: KeyboardEvent) =>
+  Record.has(keyMoves, key) && !(altKey || ctrlKey || metaKey)
 
 /**
- * The handlers a control's element turns it by, as messages `told` makes: a press of the main button captures its
- * pointer, and a key that turns it does nothing else. While nothing turns it, a move over it, a key let go, the focus
- * gone and a menu tell nothing.
+ * What a control's element tells of a turn, in the order it comes: a press of the main button captures its pointer, a
+ * move tells only while a pointer holds it, and a key that turns it does nothing else. A pointer lets go as its capture
+ * goes, or at a move with no button down, its release gone where the page didn't hear it.
  */
-export const turnHandlers = <M>(turning: Option.Option<Turning>, told: (event: TurnEvent) => M) => {
-  const whileTurning = (by: (turner: Turner) => boolean, event: TurnEvent) =>
-    Option.getOrUndefined(
-      Option.map(
-        Option.filter(turning, (now) => by(now.by)),
-        () => told(event)
+export const TurnInput = Mount.makeStream('TurnInput', {}, (element: HTMLElement) =>
+  Stream.callback<TurnEvent>((queue) => {
+    const offer = (event: TurnEvent) => Queue.offerUnsafe(queue, event)
+    const listen = <K extends keyof HTMLElementEventMap>(type: K, listener: (event: HTMLElementEventMap[K]) => void) =>
+      Effect.acquireRelease(
+        Effect.sync(() => element.addEventListener(type, listener)),
+        () => Effect.sync(() => element.removeEventListener(type, listener))
       )
-    )
-  return {
-    pointerdown: (press: Pointer) =>
-      Option.getOrUndefined(
-        Option.map(
+    return Effect.all([
+      listen('pointerdown', (press) =>
+        Option.match(
           Option.liftPredicate(press, ({ button }) => button === 0),
-          ({ pointerId, y }) => told(TurnEvent.Pressed({ pointer: pointerId, y }))
+          {
+            onNone: Function.constVoid,
+            onSome: ({ pointerId, clientY }) => {
+              element.setPointerCapture(pointerId)
+              offer(TurnEvent.Pressed({ pointer: pointerId, y: clientY }))
+            }
+          }
         )
       ),
-    pointermove: ({ pointerId, y, shift }: Pointer) =>
-      whileTurning((by) => by === pointerId, TurnEvent.Moved({ pointer: pointerId, y, fine: shift })),
-    released: ({ pointerId }: Pointer) =>
-      whileTurning((by) => by === pointerId, TurnEvent.Released({ pointer: pointerId })),
-    keydown: (press: Key) =>
-      Option.getOrUndefined(
-        Option.map(Option.liftPredicate(press, turningKey), ({ key }) => told(TurnEvent.Keyed({ key })))
+      listen('pointermove', (move) =>
+        Option.match(
+          Option.liftPredicate(move, ({ pointerId }) => element.hasPointerCapture(pointerId)),
+          {
+            onNone: Function.constVoid,
+            onSome: ({ pointerId, buttons, clientY, shiftKey }) =>
+              Boolean.match(buttons === 0, {
+                // Its capture's loss tells it again, to no turn.
+                onTrue: () => {
+                  element.releasePointerCapture(pointerId)
+                  offer(TurnEvent.Released({ pointer: pointerId }))
+                },
+                onFalse: () => offer(TurnEvent.Moved({ pointer: pointerId, y: clientY, fine: shiftKey }))
+              })
+          }
+        )
       ),
-    keyup: ({ key }: Pick<Html.KeyPayload, 'key'>) =>
-      whileTurning((by) => by === 'keys' && Record.has(keyMoves, key), TurnEvent.KeysUp()),
-    lost: () => whileTurning(() => true, TurnEvent.Lost()),
-    dblclick: told(TurnEvent.DoubleClicked())
-  }
-}
+      listen('lostpointercapture', ({ pointerId }) => offer(TurnEvent.Released({ pointer: pointerId }))),
+      listen('keydown', (press) =>
+        Option.match(Option.liftPredicate(press, turningKey), {
+          onNone: Function.constVoid,
+          onSome: ({ key }) => {
+            press.preventDefault()
+            offer(TurnEvent.Keyed({ key }))
+          }
+        })
+      ),
+      listen('keyup', ({ key }) =>
+        Boolean.match(Record.has(keyMoves, key), {
+          onTrue: () => offer(TurnEvent.KeysUp()),
+          onFalse: Function.constVoid
+        })
+      ),
+      listen('blur', () => offer(TurnEvent.Lost())),
+      listen('contextmenu', () => offer(TurnEvent.Lost())),
+      listen('dblclick', () => offer(TurnEvent.DoubleClicked()))
+    ])
+  })
+)

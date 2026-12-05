@@ -6,8 +6,7 @@ import {
   type TurnScale,
   TurnStep,
   type Turning,
-  turned,
-  turnHandlers
+  turned
 } from '../../src/components/turn'
 
 /** As the tempo turns: whole units, 3 pixels each, hundredths with Shift, a pixel each; 10 to 500. */
@@ -161,51 +160,5 @@ describe('turned', () => {
     ])
     expect(steps).toEqual([[TurnStep.Begin({ value: 130 })], [TurnStep.Set({ value: 120 })], []])
     expect(turning).toEqual(Option.none())
-  })
-})
-
-describe('turnHandlers', () => {
-  const told = (event: Event) => event
-  const pointer = (pointerId: number, button = 0) => ({ button, pointerId, y: 40, shift: true })
-  const byPointer = Option.some<Turning>({ by: 1, units: 120, moved: false, y: 50 })
-  const byKeys = Option.some<Turning>({ by: 'keys', units: 120, moved: true, y: 0 })
-
-  test("a press of the main button begins a turn; a move or a release tells only the turning pointer's", () => {
-    const idle = turnHandlers(Option.none(), told)
-    expect(idle.pointerdown(pointer(1))).toEqual(pressed(1, 40))
-    expect(idle.pointerdown(pointer(1, 2))).toBeUndefined()
-    expect(idle.pointermove(pointer(1))).toBeUndefined()
-    expect(idle.released(pointer(1))).toBeUndefined()
-    const turning = turnHandlers(byPointer, told)
-    expect(turning.pointermove(pointer(1))).toEqual(moved(1, 40, true))
-    expect(turning.pointermove(pointer(2))).toBeUndefined()
-    expect(turning.released(pointer(1))).toEqual(TurnEvent.Released({ pointer: 1 }))
-    expect(turning.released(pointer(2))).toBeUndefined()
-  })
-
-  test("a key that turns is told, no other and none with Alt, Ctrl or Cmd; letting go, only a turning key's", () => {
-    const key = (name: string, held: Partial<Record<'alt' | 'ctrl' | 'meta', boolean>> = {}) => ({
-      key: name,
-      alt: false,
-      ctrl: false,
-      meta: false,
-      ...held
-    })
-    const idle = turnHandlers(Option.none(), told)
-    expect(idle.keydown(key('PageUp'))).toEqual(TurnEvent.Keyed({ key: 'PageUp' }))
-    expect(idle.keydown(key('a'))).toBeUndefined()
-    expect(idle.keydown(key('ArrowLeft', { alt: true }))).toBeUndefined()
-    expect(idle.keydown(key('ArrowUp', { ctrl: true }))).toBeUndefined()
-    expect(idle.keydown(key('Home', { meta: true }))).toBeUndefined()
-    expect(turnHandlers(byKeys, told).keyup({ key: 'ArrowDown' })).toEqual(TurnEvent.KeysUp())
-    expect(turnHandlers(byKeys, told).keyup({ key: 'Shift' })).toBeUndefined()
-    expect(turnHandlers(byPointer, told).keyup({ key: 'ArrowDown' })).toBeUndefined()
-    expect(idle.keyup({ key: 'ArrowDown' })).toBeUndefined()
-  })
-
-  test('the focus gone or a menu tells only while something turns it', () => {
-    expect(turnHandlers(byPointer, told).lost()).toEqual(TurnEvent.Lost())
-    expect(turnHandlers(byKeys, told).lost()).toEqual(TurnEvent.Lost())
-    expect(turnHandlers(Option.none(), told).lost()).toBeUndefined()
   })
 })
