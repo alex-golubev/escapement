@@ -3,36 +3,42 @@ import { Effect } from 'effect'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
-import { PressTransport, Sound, StepHistory, TransportBarNoDeps, TransportMessage } from '../../src/transport/transport'
+import {
+  CanRedoShared,
+  CanUndoShared,
+  PlayShared,
+  PressTransport,
+  SavingShared,
+  Sound,
+  SoundShared,
+  StepHistory,
+  TransportBarNoDeps
+} from '../../src/transport/transport'
 
 const ready = Sound.cases.Ready.make({})
 
 const button = (name: string) => HtmlLocator.role('button', { name })
 const status = HtmlLocator.role('status')
 
-/** The strip with the engine ready, stopped, all saved and nothing to undo. */
-const readyScene = Effect.map(HtmlScene.make(TransportBarNoDeps, {}), (s) =>
-  s.given((model) => ({ ...model, sound: ready }))
+/** The strip as a page opens: the sound starting, stopped, all saved, nothing to undo. */
+const scene = Effect.map(HtmlScene.make(TransportBarNoDeps, {}), (s) =>
+  s
+    .shared(SoundShared, Sound.cases.Starting.make({ afterFailure: false }))
+    .shared(PlayShared, 'stopped')
+    .shared(SavingShared, 'saved')
+    .shared(CanUndoShared, false)
+    .shared(CanRedoShared, false)
 )
 
+/** The strip with the engine ready. */
+const readyScene = Effect.map(scene, (s) => s.shared(SoundShared, ready))
+
 describe('TransportBar', () => {
-  it.effect('follows the core: the sound, Play, the saving, undo and redo', () =>
+  it.effect("reads the core's values, keeping none of them: only the history keys come to it", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(TransportBarNoDeps, {})
-      expect(s.subscriptions).toEqual([
-        'sound',
-        'play',
-        'saving',
-        'can-undo',
-        'can-redo',
-        'effect/ui/html/document:"keydown"'
-      ])
-      s.send(TransportMessage.ChangedSound({ sound: ready }))
-        .send(TransportMessage.ChangedPlay({ play: 'playing' }))
-        .send(TransportMessage.ChangedSaving({ saving: 'refused' }))
-        .send(TransportMessage.ChangedCanUndo({ can: true }))
-        .send(TransportMessage.ChangedCanRedo({ can: true }))
-      expect(s.model).toEqual({ sound: ready, play: 'playing', saving: 'refused', canUndo: true, canRedo: true })
+      expect(s.subscriptions).toEqual(['effect/ui/html/document:"keydown"'])
+      expect(s.model).toEqual({})
     })
   )
 
@@ -53,7 +59,7 @@ describe('TransportBar', () => {
 
   it.effect('waits for the sound, and says why', () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(TransportBarNoDeps, {})
+      const s = yield* scene
       s.expect(button('Play'))
         .toBeDisabled()
         .expect(button('Play'))
@@ -62,7 +68,7 @@ describe('TransportBar', () => {
         .toBeDisabled()
         .expect(status)
         .toHaveText('Starting the sound…')
-        .given((model) => ({ ...model, sound: Sound.cases.Failed.make({ gaveUp: 'often' }) }))
+        .shared(SoundShared, Sound.cases.Failed.make({ gaveUp: 'often' }))
         .expect(button('Stop'))
         .toHaveAttribute('data-hint', 'Stop: the sound is stopped, as the status on the right says')
         .expect(status)
@@ -77,12 +83,12 @@ describe('TransportBar', () => {
         .toHaveAttribute('aria-pressed', 'false')
         .expect(status)
         .toHaveText('')
-        .given((model) => ({ ...model, play: 'starting' as const }))
+        .shared(PlayShared, 'starting')
         .expect(button('Play'))
         .toBeDisabled()
         .expect(status)
         .toHaveText('Starting the sound…')
-        .given((model) => ({ ...model, play: 'playing' as const }))
+        .shared(PlayShared, 'playing')
         .expect(button('Play'))
         .toHaveAttribute('aria-pressed', 'true')
         .expect(button('Play'))
@@ -92,12 +98,9 @@ describe('TransportBar', () => {
 
   it.effect('says the saving stopped, red, next to the sound', () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(TransportBarNoDeps, {})
-      s.given((model) => ({
-        ...model,
-        sound: Sound.cases.Starting.make({ afterFailure: true }),
-        saving: 'refused' as const
-      }))
+      const s = yield* scene
+      s.shared(SoundShared, Sound.cases.Starting.make({ afterFailure: true }))
+        .shared(SavingShared, 'refused')
         .expect(status)
         .toHaveText('Sound is restarting…Not saved: the browser refused')
         .expect(Locator.attr('data-alarm', 'true'))
@@ -112,7 +115,8 @@ describe('TransportBar', () => {
         .toBeDisabled()
         .expect(button('Undo'))
         .toHaveAttribute('data-hint', 'Nothing of yours to undo now')
-        .given((model) => ({ ...model, canUndo: true, canRedo: true }))
+        .shared(CanUndoShared, true)
+        .shared(CanRedoShared, true)
         .click(button('Undo'))
         .expectExact(StepHistory.make({ step: 'undo' }))
         .resolve(StepHistory, Component.noop)

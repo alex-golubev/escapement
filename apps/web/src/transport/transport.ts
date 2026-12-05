@@ -5,7 +5,7 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html, HtmlSubscription } from 'effect/ui/html'
 import { Circle, List, Play, Redo2, Rewind, Square, Undo2 } from 'lucide'
 import { Icon } from '../components/icons'
-import { coreAtom } from '../queries/core-atom'
+import { coreShared } from '../queries/core-shared'
 import { appBase } from '../services/address'
 import { DomainOps } from '../services/domain-ops'
 import { EngineHost, EngineState, GaveUp, Transport } from '../services/engine-host'
@@ -32,6 +32,12 @@ const soundOf = (state: EngineState): Sound =>
     Failed: ({ gaveUp }) => Sound.cases.Failed.make({ gaveUp }),
     Hung: () => Sound.cases.Hung.make({})
   })
+
+export const SoundShared = coreShared('Sound', Sound, EngineHost, (host, get) => soundOf(get(host.state)))
+export const PlayShared = coreShared('Play', Transport, EngineHost, (host, get) => get(host.transport))
+export const SavingShared = coreShared('Saving', Saving, ProjectSession, (session, get) => get(session.saving))
+export const CanUndoShared = coreShared('CanUndo', Schema.Boolean, DomainOps, (ops, get) => get(ops.canUndo))
+export const CanRedoShared = coreShared('CanRedo', Schema.Boolean, DomainOps, (ops, get) => get(ops.canRedo))
 
 /** A transport button's press: the engine does it, or nothing while it isn't ready. */
 const Press = Schema.Literals(['toStart', 'play', 'stop'])
@@ -65,11 +71,6 @@ export class StepHistory extends Command.Service<StepHistory>()('transport/StepH
 }
 
 export const TransportMessage = UiSchema.TaggedEnum({
-  ChangedSound: { sound: Sound },
-  ChangedPlay: { play: Transport },
-  ChangedSaving: { saving: Saving },
-  ChangedCanUndo: { can: Schema.Boolean },
-  ChangedCanRedo: { can: Schema.Boolean },
   ClickedToStart: {},
   ClickedPlay: {},
   ClickedStop: {},
@@ -77,16 +78,6 @@ export const TransportMessage = UiSchema.TaggedEnum({
   ClickedRedo: {},
   PressedHistoryKey: { step: Step }
 })
-
-const TransportModel = Schema.Struct({
-  sound: Sound,
-  play: Transport,
-  saving: Saving,
-  canUndo: Schema.Boolean,
-  canRedo: Schema.Boolean
-})
-
-type TransportModel = typeof TransportModel.Type
 
 /** Something the page must tell: a few words on the strip, cut short if there is no room; all of it in the hint. */
 interface Notice {
@@ -218,25 +209,22 @@ const historyKey = (press: HtmlSubscription.GlobalPayload<Html.KeyPayload>) =>
 
 const TransportDef = Html.component({
   name: 'TransportBar',
-  model: TransportModel,
-  message: TransportMessage
+  model: Schema.Struct({}),
+  message: TransportMessage,
+  reads: { sound: SoundShared, play: PlayShared, saving: SavingShared, canUndo: CanUndoShared, canRedo: CanRedoShared }
 })
 
 /** A transport button that does its press once the engine is ready, and says why not before. */
 const ReadyButton = TransportDef.fragment(
-  (
-    h,
-    model: TransportModel,
-    button: { readonly label: string; readonly hint: string; readonly clicked: typeof TransportMessage.Type }
-  ) =>
+  (h, button: { readonly label: string; readonly hint: string; readonly clicked: typeof TransportMessage.Type }) =>
     h.button
       .class('btn btn--icon')
       .attrs({
         type: 'button',
         'aria-label': button.label,
-        'data-hint': Option.getOrElse(unready(model.sound, button.label), () => button.hint)
+        'data-hint': Option.getOrElse(unready(h.reads.sound, button.label), () => button.hint)
       })
-      .disabled(!Sound.guards.Ready(model.sound))
+      .disabled(!Sound.guards.Ready(h.reads.sound))
       .on('click', button.clicked)
 )
 
@@ -264,17 +252,18 @@ const HistoryButton = TransportDef.fragment(
 )
 
 /** Empty while all is well; otherwise what is wrong with the sound or the saving, in a few words. */
-const Status = TransportDef.fragment((h, model: TransportModel) =>
+const Status = TransportDef.fragment((h) =>
   h.div
     .class('status')
     .attr('role', 'status')
     .children(
-      Array.getSomes([soundNotice(model.sound, model.play), savingNotice[model.saving]]).map(({ text, hint, alarm }) =>
-        h.span
-          .key(text)
-          .class('status__notice')
-          .attrs({ 'data-alarm': String(alarm), 'data-hint': hint })
-          .children(h.span.class('status__text').children(text))
+      Array.getSomes([soundNotice(h.reads.sound, h.reads.play), savingNotice[h.reads.saving]]).map(
+        ({ text, hint, alarm }) =>
+          h.span
+            .key(text)
+            .class('status__notice')
+            .attrs({ 'data-alarm': String(alarm), 'data-hint': hint })
+            .children(h.span.class('status__text').children(text))
       )
     )
 )
@@ -287,19 +276,8 @@ const signature = `${barTicks / ticksPerQuarter}/4`
  * load and the level.
  */
 export const TransportBarNoDeps = TransportDef.make({
-  init: () => ({
-    sound: Sound.cases.Starting.make({ afterFailure: false }),
-    play: 'stopped',
-    saving: 'saved',
-    canUndo: false,
-    canRedo: false
-  }),
+  init: () => ({}),
   update: {
-    ChangedSound: ($, { sound }) => $.evolve({ sound }),
-    ChangedPlay: ($, { play }) => $.evolve({ play }),
-    ChangedSaving: ($, { saving }) => $.evolve({ saving }),
-    ChangedCanUndo: ($, { can }) => $.evolve({ canUndo: can }),
-    ChangedCanRedo: ($, { can }) => $.evolve({ canRedo: can }),
     ClickedToStart: ($) => $.run(PressTransport.make({ press: 'toStart' })),
     ClickedPlay: ($) => $.run(PressTransport.make({ press: 'play' })),
     ClickedStop: ($) => $.run(PressTransport.make({ press: 'stop' })),
@@ -307,7 +285,7 @@ export const TransportBarNoDeps = TransportDef.make({
     ClickedRedo: ($) => $.run(StepHistory.make({ step: 'redo' })),
     PressedHistoryKey: ($, { step }) => $.run(StepHistory.make({ step }))
   },
-  view: (h, model) =>
+  view: (h) =>
     h.header.class('transport').children(
       h.a
         .class('btn btn--icon')
@@ -321,7 +299,7 @@ export const TransportBarNoDeps = TransportDef.make({
         .class('btn-group')
         .attrs({ role: 'group', 'aria-label': 'Transport' })
         .children(
-          ReadyButton(h, model, {
+          ReadyButton(h, {
             label: 'To start',
             hint: 'To the start: playing on if it plays; only for you',
             clicked: TransportMessage.ClickedToStart()
@@ -332,13 +310,13 @@ export const TransportBarNoDeps = TransportDef.make({
             .attrs({
               type: 'button',
               'aria-label': 'Play',
-              'aria-pressed': `${model.play === 'playing'}` as const,
-              'data-hint': Option.getOrElse(unready(model.sound, 'Play'), () => playHint[model.play])
+              'aria-pressed': `${h.reads.play === 'playing'}` as const,
+              'data-hint': Option.getOrElse(unready(h.reads.sound, 'Play'), () => playHint[h.reads.play])
             })
-            .disabled(!Sound.guards.Ready(model.sound) || model.play === 'starting')
+            .disabled(!Sound.guards.Ready(h.reads.sound) || h.reads.play === 'starting')
             .on('click', TransportMessage.ClickedPlay())
             .children(Icon(h, Play, { filled: true })),
-          ReadyButton(h, model, {
+          ReadyButton(h, {
             label: 'Stop',
             hint: 'Stop: back to the start; only for you, the other tabs play on',
             clicked: TransportMessage.ClickedStop()
@@ -359,14 +337,14 @@ export const TransportBarNoDeps = TransportDef.make({
         .children(
           HistoryButton(h, {
             label: 'Undo',
-            can: model.canUndo,
+            can: h.reads.canUndo,
             hint: "Undo your last change to the project, Cmd+Z or Ctrl+Z; the other tabs' changes stay",
             none: 'Nothing of yours to undo now',
             clicked: TransportMessage.ClickedUndo()
           }).children(Icon(h, Undo2)),
           HistoryButton(h, {
             label: 'Redo',
-            can: model.canRedo,
+            can: h.reads.canRedo,
             hint: 'Redo your change, Cmd+Shift+Z or Ctrl+Shift+Z',
             none: 'Nothing to redo now',
             clicked: TransportMessage.ClickedRedo()
@@ -382,40 +360,10 @@ export const TransportBarNoDeps = TransportDef.make({
             .attr('data-hint', `${signature}: every bar, until time signatures come`)
             .children(signature)
         ),
-      Status(h, model),
+      Status(h),
       Meters(h, { key: 'meters' })
     ),
   subscriptions: () => [
-    coreAtom(
-      'sound',
-      EngineHost,
-      (host) => host.state,
-      (state) => TransportMessage.ChangedSound({ sound: soundOf(state) })
-    ),
-    coreAtom(
-      'play',
-      EngineHost,
-      (host) => host.transport,
-      (play) => TransportMessage.ChangedPlay({ play })
-    ),
-    coreAtom(
-      'saving',
-      ProjectSession,
-      (session) => session.saving,
-      (saving) => TransportMessage.ChangedSaving({ saving })
-    ),
-    coreAtom(
-      'can-undo',
-      DomainOps,
-      (ops) => ops.canUndo,
-      (can) => TransportMessage.ChangedCanUndo({ can })
-    ),
-    coreAtom(
-      'can-redo',
-      DomainOps,
-      (ops) => ops.canRedo,
-      (can) => TransportMessage.ChangedCanRedo({ can })
-    ),
     // Outside text, the browser has nothing of its own to undo on the page.
     HtmlSubscription.onDocument('keydown', historyKey, { preventDefault: true })
   ]

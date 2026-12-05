@@ -3,7 +3,7 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { setFlag, setStyleVar, setText } from '../components/frame-writes'
 import { meterPosition, peakChars, peakText } from '../components/levels'
-import { coreAtom } from '../queries/core-atom'
+import { coreShared } from '../queries/core-shared'
 import { Frames, frameMount } from '../components/frames'
 import { masterMeter, sides } from '../components/meter-board'
 import { EngineHost, Measuring } from '../services/engine-host'
@@ -135,8 +135,10 @@ export const MasterMeter = <M>(h: Html.H<M>, clicked: M) =>
         .children('−∞ dB')
     )
 
+/** Whether the engine measures its load: off until asked, and never on a machine with too few cores. */
+export const MeasuringShared = coreShared('Measuring', Measuring, EngineHost, (host, get) => get(host.measuring))
+
 export const MetersMessage = UiSchema.TaggedEnum({
-  ChangedMeasuring: { measuring: Measuring },
   ClickedLoad: {},
   ClickedMaster: {}
 })
@@ -144,30 +146,22 @@ export const MetersMessage = UiSchema.TaggedEnum({
 /** The engine's load and the master's level, drawn every frame. */
 export const MetersNoDeps = Html.component({
   name: 'Meters',
-  model: Schema.Struct({ measuring: Measuring }),
-  message: MetersMessage
+  model: Schema.Struct({}),
+  message: MetersMessage,
+  reads: { measuring: MeasuringShared }
 }).make({
-  init: () => ({ measuring: 'off' }),
+  init: () => ({}),
   update: {
-    ChangedMeasuring: ($, { measuring }) => $.evolve({ measuring }),
     ClickedLoad: ($) => $.run(SwitchMeasuring.make()),
     ClickedMaster: ($) => $.run(PutOutLamps.make())
   },
-  view: (h, { measuring }) =>
+  view: (h) =>
     h.div
       .class('transport__meters')
       .children(
-        LoadMeter(h, { measuring, clicked: MetersMessage.ClickedLoad() }),
+        LoadMeter(h, { measuring: h.reads.measuring, clicked: MetersMessage.ClickedLoad() }),
         MasterMeter(h, MetersMessage.ClickedMaster())
-      ),
-  subscriptions: () => [
-    coreAtom(
-      'measuring',
-      EngineHost,
-      (host) => host.measuring,
-      (measuring) => MetersMessage.ChangedMeasuring({ measuring })
-    )
-  ]
+      )
 })
 
 export const Meters = MetersNoDeps.pipe(Component.provide(Layer.mergeAll(SwitchMeasuring.layer, PutOutLamps.layer)))

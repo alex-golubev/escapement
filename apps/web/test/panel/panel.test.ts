@@ -1,10 +1,9 @@
 import { describe, expect, it } from '@effect/vitest'
 import { Effect, Option } from 'effect'
-import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 import { BorderEvent, BorderInput, keyed, placed } from '../../src/panel/border'
-import { PanelMessage, PanelNoDeps, PlacePanel } from '../../src/panel/panel'
+import { PanelMessage, PanelNoDeps, PanelShared, PlacePanel } from '../../src/panel/panel'
 
 const region = HtmlLocator.role('region', { name: 'Nothing chosen' })
 const border = HtmlLocator.role('separator', { name: "Panel's height" })
@@ -16,7 +15,25 @@ const least = 0.15
 
 const bordered = (event: BorderEvent) => PanelMessage.Bordered({ event })
 
-const place = (share: number, folded = false) => PlacePanel.make({ panel: { share, folded } })
+/** The panel placed `share` high, by its `placement`'s number. */
+const place = (placement: number, share: number, folded = false) =>
+  PlacePanel.make({ panel: { share, folded }, placement })
+
+const done = (placement: number) => PanelMessage.PlacedPanel({ placement })
+
+const height = (share: number, folded = false) => ({ share, folded })
+
+/** The panel shown while its border is held, grabbed `grab` below its top edge. */
+const held = (grab: number, share: number, folded = false) =>
+  Option.some({ _tag: 'Held' as const, grab, panel: height(share, folded) })
+
+/** The panel shown as placed, until its placement is done. */
+const drafted = (placement: number, share: number, folded = false) =>
+  Option.some({ _tag: 'Placed' as const, panel: height(share, folded), placement })
+
+/** The panel as the view has it, `share` high. */
+const story = (share: number, folded = false) =>
+  Effect.map(Story.make(PanelNoDeps, {}), (s) => s.shared(PanelShared, height(share, folded)))
 
 describe('placed', () => {
   it('as high as the border is, to a hundredth of a percent; kept to its least and the middle', () => {
@@ -73,80 +90,119 @@ describe('keyed', () => {
 })
 
 describe('Panel', () => {
-  it.effect('follows how high the view has it', () =>
+  it.effect('reads how high the view has it, keeping only a draft of its own', () =>
     Effect.gen(function* () {
-      const s = yield* Story.make(PanelNoDeps, {})
-      expect(s.subscriptions).toEqual(['panel'])
-      expect(s.model).toEqual({ panel: { share: 44, folded: false }, held: Option.none() })
-      s.send(PanelMessage.ChangedPanel({ panel: { share: 62.5, folded: true } })).expectNone()
-      expect(s.model.panel).toEqual({ share: 62.5, folded: true })
+      const s = yield* story(62.5, true)
+      expect(s.subscriptions).toEqual([])
+      s.shared(PanelShared, height(50)).expectNone()
+      expect(s.model).toEqual({ draft: Option.none(), placements: 0 })
     })
   )
 
-  it.effect('held, the panel follows its border where it was grabbed, folding and back; it is kept once let go', () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(PanelNoDeps, {})
-      s.send(bordered(BorderEvent.Pressed({ grab: 0.01 })))
-        .expectNone()
-        .send(bordered(BorderEvent.Dragged({ at: 0.6, least })))
-        .expectNone()
-      expect(s.model).toEqual({
-        panel: { share: 44, folded: false },
-        held: Option.some({ grab: 0.01, panel: { share: 61, folded: false } })
+  it.effect(
+    'held, the panel follows its border where it was grabbed, folding and back; let go, until its placement is done',
+    () =>
+      Effect.gen(function* () {
+        const s = yield* story(44)
+        s.send(bordered(BorderEvent.Pressed({ grab: 0.01 })))
+          .expectNone()
+          .send(bordered(BorderEvent.Dragged({ at: 0.6, least })))
+          .expectNone()
+        expect(s.model.draft).toEqual(held(0.01, 61))
+        // Folded, it keeps the share the view has, not one it passed on the way.
+        s.send(bordered(BorderEvent.Dragged({ at: 0.02, least })))
+        expect(s.model.draft).toEqual(held(0.01, 44, true))
+        s.send(bordered(BorderEvent.Dragged({ at: 0.3, least })))
+          .send(bordered(BorderEvent.LetGo()))
+          .expectExact(place(1, 31))
+          .shared(PanelShared, height(31))
+        expect(s.model.draft).toEqual(drafted(1, 31))
+        s.resolve(PlacePanel, done(1))
+        expect(s.model.draft).toEqual(Option.none())
       })
-      // Folded, it keeps the share the view has, not one it passed on the way.
-      s.send(bordered(BorderEvent.Dragged({ at: 0.02, least })))
-      expect(s.model.held).toEqual(Option.some({ grab: 0.01, panel: { share: 44, folded: true } }))
-      s.send(bordered(BorderEvent.Dragged({ at: 0.3, least })))
-        .send(bordered(BorderEvent.LetGo()))
-        .expectExact(place(31))
-        .resolve(PlacePanel, Component.noop)
-      expect(s.model).toEqual({ panel: { share: 31, folded: false }, held: Option.none() })
-    })
   )
 
   it.effect('folded, dragged open and folded again before it is let go, it unfolds to the share it had', () =>
     Effect.gen(function* () {
-      const s = yield* Story.make(PanelNoDeps, {})
-      s.send(PanelMessage.ChangedPanel({ panel: { share: 44, folded: true } }))
-        .send(bordered(BorderEvent.Pressed({ grab: 0 })))
+      const s = yield* story(44, true)
+      s.send(bordered(BorderEvent.Pressed({ grab: 0 })))
         .send(bordered(BorderEvent.Dragged({ at: 0.3, least })))
         .send(bordered(BorderEvent.Dragged({ at: 0.02, least })))
         .send(bordered(BorderEvent.LetGo()))
-        .expectExact(place(44, true))
-        .resolve(PlacePanel, Component.noop)
+        .expectExact(place(1, 44, true))
+        .resolve(PlacePanel, done(1))
         .send(PanelMessage.ClickedFold())
-        .expectExact(place(44))
-        .resolve(PlacePanel, Component.noop)
+        .expectExact(place(2, 44))
+        .resolve(PlacePanel, done(2))
     })
   )
 
   it.effect('a move or a release without a press does nothing', () =>
     Effect.gen(function* () {
-      const s = yield* Story.make(PanelNoDeps, {})
+      const s = yield* story(44)
       s.send(bordered(BorderEvent.Dragged({ at: 0.6, least })))
         .expectNone()
         .send(bordered(BorderEvent.LetGo()))
         .expectNone()
-      expect(s.model.panel).toEqual({ share: 44, folded: false })
+      expect(s.model.draft).toEqual(Option.none())
     })
   )
 
-  it.effect('a key, a double click on the border and the arrow are each kept at once', () =>
+  it.effect('while its border is held, the keys, a double click and the arrow wait: the pointer has the panel', () =>
     Effect.gen(function* () {
-      const s = yield* Story.make(PanelNoDeps, {})
+      const s = yield* story(44)
+      s.send(bordered(BorderEvent.Pressed({ grab: 0 })))
+        .send(bordered(BorderEvent.Keyed({ key: 'ArrowUp', least })))
+        .expectNone()
+        .send(bordered(BorderEvent.DoubleClicked()))
+        .expectNone()
+        .send(PanelMessage.ClickedFold())
+        .expectNone()
+        .send(bordered(BorderEvent.Dragged({ at: 0.6, least })))
+      expect(s.model.draft).toEqual(held(0, 60))
+      s.send(bordered(BorderEvent.LetGo())).expectExact(place(1, 60)).resolve(PlacePanel, done(1))
+    })
+  )
+
+  it.effect('placed by a key, the arrow or a double click, it shows where until the last placement is done', () =>
+    Effect.gen(function* () {
+      const s = yield* story(44)
       s.send(bordered(BorderEvent.Keyed({ key: 'ArrowUp', least })))
-        .expectExact(place(49))
-        .resolve(PlacePanel, Component.noop)
+        .expectExact(place(1, 49))
+        // A key held down comes again before the view has the last: from where it shows it.
+        .keepPending(PlacePanel)
+        .send(bordered(BorderEvent.Keyed({ key: 'ArrowUp', least })))
+        .expectExact(place(1, 49), place(2, 54))
+        .shared(PanelShared, height(49))
+        .resolve(PlacePanel, done(1))
+      expect(s.model.draft).toEqual(drafted(2, 54))
+      s.shared(PanelShared, height(54))
+        .resolve(PlacePanel, done(2))
         .send(PanelMessage.ClickedFold())
-        .expectExact(place(49, true))
-        .resolve(PlacePanel, Component.noop)
+        .expectExact(place(3, 54, true))
+      expect(s.model.draft).toEqual(drafted(3, 54, true))
+      s.shared(PanelShared, height(54, true))
+        .resolve(PlacePanel, done(3))
         .send(PanelMessage.ClickedFold())
-        .expectExact(place(49))
-        .resolve(PlacePanel, Component.noop)
-        .send(PanelMessage.DoubleClickedBorder())
-        .expectExact(place(44))
-        .resolve(PlacePanel, Component.noop)
+        .expectExact(place(4, 54))
+        .shared(PanelShared, height(54))
+        .resolve(PlacePanel, done(4))
+        .send(bordered(BorderEvent.DoubleClicked()))
+        .expectExact(place(5, 44))
+        .shared(PanelShared, height(44))
+        .resolve(PlacePanel, done(5))
+      expect(s.model.draft).toEqual(Option.none())
+    })
+  )
+
+  it.effect('its placement done, it shows what the view has, though the view kept other than it placed', () =>
+    Effect.gen(function* () {
+      const s = yield* story(44)
+      s.send(bordered(BorderEvent.Keyed({ key: 'ArrowUp', least })))
+        .expectExact(place(1, 49))
+        .shared(PanelShared, height(44, true))
+        .resolve(PlacePanel, done(1))
+      expect(s.model.draft).toEqual(Option.none())
     })
   )
 
@@ -155,7 +211,7 @@ describe('Panel', () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(PanelNoDeps, {})
-        s.given((model) => ({ ...model, panel: { share: 62.5, folded: false } }))
+        s.shared(PanelShared, height(62.5))
           .expectMount(BorderInput())
           .expect(region)
           .toHaveAttribute('data-folded', 'false')
@@ -178,7 +234,7 @@ describe('Panel', () => {
           .toHaveAttribute('aria-expanded', 'true')
           .expect(fold)
           .toHaveAttribute('data-hint', 'Fold the panel to this line, for the middle to have the room')
-          .given((model) => ({ ...model, held: Option.some({ grab: 0, panel: { share: 30, folded: false } }) }))
+          .given({ draft: held(0, 30), placements: 0 })
           .expectMount(BorderInput())
           .expect(border)
           .toHaveAttribute('data-held', 'true')
@@ -190,7 +246,7 @@ describe('Panel', () => {
   it.effect('folded, it shows only its line, and the arrow unfolds it', () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(PanelNoDeps, {})
-      s.given((model) => ({ ...model, panel: { share: 62.5, folded: true } }))
+      s.shared(PanelShared, height(62.5, true))
         .expectMount(BorderInput())
         .expect(region)
         .toHaveAttribute('data-folded', 'true')
@@ -205,20 +261,18 @@ describe('Panel', () => {
         .expect(unfold)
         .toHaveAttribute('data-hint', 'Unfold the panel to the height it had')
         .click(unfold)
-        .expectExact(place(62.5))
-        .resolve(PlacePanel, Component.noop)
+        .expectExact(place(1, 62.5))
+        .resolve(PlacePanel, done(1))
     })
   )
 
-  it.effect("the border's input and a double click on it reach the panel", () =>
+  it.effect("the border's input reaches the panel", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(PanelNoDeps, {})
-      s.mounted(BorderInput, BorderEvent.Keyed({ key: 'ArrowDown', least }))
-        .expectExact(place(39))
-        .resolve(PlacePanel, Component.noop)
-        .fire(border, 'dblclick')
-        .expectExact(place(44))
-        .resolve(PlacePanel, Component.noop)
+      s.shared(PanelShared, height(44))
+        .mounted(BorderInput, BorderEvent.Keyed({ key: 'ArrowDown', least }))
+        .expectExact(place(1, 39))
+        .resolve(PlacePanel, done(1))
     })
   )
 })
