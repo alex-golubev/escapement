@@ -1,3 +1,4 @@
+import { Id } from '@escapement/model'
 import { Effect, MutableRef, Option, Queue, Schema, Stream } from 'effect'
 import { Mount, UiSchema } from 'effect/ui'
 
@@ -12,6 +13,9 @@ export const Rows = Schema.Struct({ from: Schema.Int, to: Schema.Option(Schema.I
 export type Rows = typeof Rows.Type
 
 const sameRows = Schema.toEquivalence(Rows)
+
+export const hasRow = ({ from, to }: Rows, row: number) =>
+  row >= from && row < Option.getOrElse(to, () => Number.POSITIVE_INFINITY)
 
 /** What the sheet tells as it scrolls and resizes. */
 export const SheetEvent = UiSchema.TaggedEnum({
@@ -129,4 +133,43 @@ export const SheetScroll = Mount.makeStream(
         )
       )
     )
+)
+
+/** The track whose head in `list` has the focus; none past the list. */
+const focusedIn = (list: HTMLElement) =>
+  Option.map(
+    Option.flatMapNullishOr(
+      Option.filter(Option.fromNullishOr(list.ownerDocument.activeElement), (active) => list.contains(active)),
+      (active) => active.closest('[data-track]')?.getAttribute('data-track')
+    ),
+    Id
+  )
+
+/** Each time the heads in `list` come and go. */
+const headsChanged = (list: HTMLElement) =>
+  Stream.callback<void>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const observer = new MutationObserver(() => Queue.offerUnsafe(queue, undefined))
+        observer.observe(list, { childList: true })
+        return observer
+      }),
+      (observer) => Effect.sync(() => observer.disconnect())
+    )
+  )
+
+/**
+ * The track whose head in `list` has the focus, as it moves; none once it is past the list. Read once the focus stands:
+ * it leaves one element before it reaches the next, and stays where it was as the window loses it. A head taken away
+ * with the focus in it takes it with no word: read again as the heads change.
+ */
+export const HeadFocus = Mount.makeStream('HeadFocus', {}, (list: HTMLElement) =>
+  Stream.mergeAll(
+    [Stream.fromEventListener(list, 'focusin'), Stream.fromEventListener(list, 'focusout'), headsChanged(list)],
+    { concurrency: 'unbounded' }
+  ).pipe(
+    Stream.debounce('1 millis'),
+    Stream.map(() => focusedIn(list)),
+    Stream.changes
+  )
 )

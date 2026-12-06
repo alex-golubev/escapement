@@ -1,8 +1,11 @@
 import { formatShort, gainText, type StripParam, type StripParamId, strip } from '@escapement/engine-description'
 import { HoldTarget, type Id, storedId } from '@escapement/model'
-import { Option, Schema } from 'effect'
+import { Effect, Layer, Option, Schema } from 'effect'
+import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+import { logged } from '../components/logged'
 import { coreFamily } from '../queries/core-shared'
+import { DomainOps } from '../services/domain-ops'
 import { ProjectSession } from '../services/session'
 
 /** A track as its head shows it. */
@@ -13,7 +16,13 @@ export const TrackHead = Schema.Struct({
   instrument: Schema.Option(Schema.String),
   /** As heard: what a control turning them plays over the project's. */
   pan: Schema.Finite,
-  volume: Schema.Finite
+  volume: Schema.Finite,
+  /** Muted in the project, for everyone. */
+  mute: Schema.Boolean,
+  /** In this page's solo. */
+  solo: Schema.Boolean,
+  /** Heard now, by the project and this page's solo. */
+  heard: Schema.Boolean
 })
 export type TrackHead = typeof TrackHead.Type
 
@@ -27,16 +36,54 @@ export const TrackHeadShared = coreFamily(
       Option.getOrElse(get(session.held(HoldTarget.TrackStrip({ track, param }))), () => value)
     return Option.map(
       get(session.project.track(track)),
-      ({ name, colour, instrument, strip }): TrackHead => ({
+      ({ name, colour, instrument, strip, mute }): TrackHead => ({
         name,
         colour,
         instrument: Option.map(instrument, ({ plugin }) => plugin.label),
         pan: heard('pan', strip.pan),
-        volume: heard('volume', strip.volume)
+        volume: heard('volume', strip.volume),
+        mute,
+        solo: get(session.isSoloed(track)),
+        heard: get(session.isHeard(track))
       })
     )
   }
 )
+
+/** The track muted for everyone in the project, or heard again: a step of undo. */
+export class SetMute extends Command.Service<SetMute>()('arrangement/SetMute', {
+  args: { track: storedId, mute: Schema.Boolean }
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      DomainOps,
+      (ops) =>
+        ({ track, mute }) =>
+          logged(Effect.asVoid(Effect.sync(() => ops.setMute(track, mute))))
+    )
+  )
+}
+
+/** The track into this page's solo, or out of it: no one else hears it so, and undo doesn't take it back. */
+export class ToggleSolo extends Command.Service<ToggleSolo>()('arrangement/ToggleSolo', {
+  args: { track: storedId }
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      ProjectSession,
+      (session) =>
+        ({ track }) =>
+          logged(Effect.sync(() => session.toggleSolo(track)))
+    )
+  )
+}
+
+export const HeadMessage = UiSchema.TaggedEnum({
+  /** M, to what it doesn't show: a click on what another tab changed just now doesn't take that back. */
+  ClickedMute: { track: storedId, mute: Schema.Boolean },
+  ClickedSolo: { track: storedId }
+})
+export type HeadMessage = typeof HeadMessage.Type
 
 const panParam: Extract<StripParam, { readonly id: 'pan' }> = strip[1]
 
@@ -47,36 +94,74 @@ export const placeText = (row: number) => String(row + 1).padStart(2, '0')
 export const mixText = ({ pan, volume }: Pick<TrackHead, 'pan' | 'volume'>) =>
   `${formatShort(panParam, pan)} • ${gainText(volume)}`
 
+const muteHint = ({ name, mute }: TrackHead) =>
+  mute
+    ? `${name} is muted for everyone in the project: click to unmute it`
+    : `Mute: silence ${name} for everyone in the project`
+
+const soloHint = ({ name, solo }: TrackHead) =>
+  solo
+    ? `In your solo: you hear ${name} and the other tracks in it. Only for you; click to take it out`
+    : `Solo: hear ${name} alone, or with the other tracks in your solo. Only for you, the others hear the project`
+
 /**
- * A track's head, on its row: its colour down the left; its number and name; its instrument, and how its strip sends
- * it on.
+ * A track's head, on its row: its colour down the left; its number and name, M and S; its instrument, and how its
+ * strip sends it on, dim while the track isn't heard.
  */
-export const Head = Html.component({
+export const HeadNoDeps = Html.component({
   name: 'Head',
   /** Its row, from 0, of `of`. */
   props: Schema.Struct({ track: storedId, row: Schema.Int, of: Schema.Int }),
   model: Schema.Struct({}),
-  message: Schema.Never,
+  message: HeadMessage,
   reads: { head: { owner: TrackHeadShared, select: (_model, { track }) => track } }
 }).make({
   init: () => ({}),
-  update: ($) => $.model,
+  update: {
+    ClickedMute: ($, { track, mute }) => $.run(SetMute.make({ track, mute })),
+    ClickedSolo: ($, { track }) => $.run(ToggleSolo.make({ track }))
+  },
   view: (h) => {
-    const row = String(h.props.row)
-    // Only the heads in sight are in the list: each says where it is among all.
-    const placed = { 'aria-posinset': String(h.props.row + 1), 'aria-setsize': String(h.props.of) }
+    const { track, row } = h.props
+    // Only the heads in sight are in the list: each says where it is among all, and which track it is.
+    const placed = {
+      'aria-posinset': String(row + 1),
+      'aria-setsize': String(h.props.of),
+      'data-track': track
+    }
     return Option.match(h.reads.head, {
       // A track gone: empty until the list drops it.
-      onNone: () => h.li.class('head').attrs(placed).style({ '--row': row }),
-      onSome: (head) =>
+      onNone: () =>
         h.li
           .class('head')
           .attrs(placed)
-          .style({ '--row': row, '--colour': head.colour })
+          .style({ '--row': String(row) }),
+      onSome: (head) => {
+        // Named with the track's name: a screen reader tells each head's apart.
+        const toggle = (does: 'Mute' | 'Solo', on: boolean, hint: string, clicked: HeadMessage) =>
+          h.button
+            .class('head__btn btn--on')
+            .attrs({ type: 'button', 'aria-label': `${does} ${head.name}`, 'aria-pressed': `${on}` as const })
+            .attr('data-hint', hint)
+            .on('click', clicked)
+            .children(does.charAt(0))
+        return h.li
+          .class('head')
+          .attrs(placed)
+          .attr('data-unheard', head.heard ? undefined : '')
+          .style({ '--row': String(row), '--colour': head.colour })
           .children(
             h.div
               .class('head__line')
-              .children(h.span.class('head__name').children(`${placeText(h.props.row)} ${head.name}`)),
+              .children(
+                h.span.class('head__name').children(`${placeText(row)} ${head.name}`),
+                h.span
+                  .class('head__buttons')
+                  .children(
+                    toggle('Mute', head.mute, muteHint(head), HeadMessage.ClickedMute({ track, mute: !head.mute })),
+                    toggle('Solo', head.solo, soloHint(head), HeadMessage.ClickedSolo({ track }))
+                  )
+              ),
             h.div
               .class('head__line head__sub')
               .children(
@@ -87,6 +172,9 @@ export const Head = Html.component({
                   .children(mixText(head))
               )
           )
+      }
     })
   }
 })
+
+export const Head = HeadNoDeps.pipe(Component.provide(Layer.mergeAll(SetMute.layer, ToggleSolo.layer)))

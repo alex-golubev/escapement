@@ -15,6 +15,19 @@ const topTrack = (page: Page) =>
 /** How far down the project opens, in tracks: kept none, at the top. */
 const opensDown = async (page: Page) => (await keptDown(page)) ?? 0
 
+/** The head of the track at `place`, from 1, while it is drawn. */
+const head = (page: Page, place: number) => page.locator(`ol[aria-label="Tracks"] > .head[aria-posinset="${place}"]`)
+
+const button = (page: Page, place: number, name: 'Mute' | 'Solo') => head(page, place).getByRole('button', { name })
+
+/** Whether the element with the focus is seen at its middle: not under the ruler. */
+const focusSeen = (page: Page) =>
+  page.evaluate(() => {
+    const focused = document.activeElement
+    const box = focused?.getBoundingClientRect()
+    return box !== undefined && document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === focused
+  })
+
 /** How far down the page keeps the project's Arrangement, in tracks: as Effect's store in IndexedDB holds its view. */
 const keptDown = (page: Page) =>
   page.evaluate(
@@ -71,4 +84,56 @@ test('only the heads in sight are drawn, each saying its place among all; the sh
   await add.click()
   await expect(heads(page).last()).toHaveAttribute('aria-posinset', '31')
   await expect(heads(page).last()).toBeInViewport()
+})
+
+test("M mutes a track for everyone, undone and kept; S is the page's own; the focus stays in a head scrolled away", async ({
+  page
+}) => {
+  await page.goto('/')
+  await newProject(page)
+  const add = page.getByRole('button', { name: 'Add a track', exact: true })
+  await Array.from({ length: 20 }).reduce<Promise<void>>((before) => before.then(() => add.click()), Promise.resolve())
+  const arrangement = page.getByRole('region', { name: 'Arrangement', exact: true })
+  await arrangement.hover()
+  await page.mouse.wheel(0, -10_000)
+  await expect.poll(() => topTrack(page)).toBe('1')
+
+  await button(page, 1, 'Mute').click()
+  await expect(button(page, 1, 'Mute')).toHaveAttribute('aria-pressed', 'true')
+  await expect(head(page, 1)).toHaveAttribute('data-unheard', '')
+  await button(page, 2, 'Solo').click()
+  await expect(button(page, 2, 'Solo')).toHaveAttribute('aria-pressed', 'true')
+  await expect(head(page, 3)).toHaveAttribute('data-unheard', '')
+  // Undo takes back M, not S.
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect(button(page, 1, 'Mute')).toHaveAttribute('aria-pressed', 'false')
+  await expect(button(page, 2, 'Solo')).toHaveAttribute('aria-pressed', 'true')
+  await expect(head(page, 1)).toHaveAttribute('data-unheard', '')
+
+  // The project keeps M; S goes with the page.
+  await button(page, 1, 'Mute').click()
+  await expect(button(page, 1, 'Mute')).toHaveAttribute('aria-pressed', 'true')
+  await expect.poll(() => opensDown(page)).toBe(0)
+  await reload(page)
+  await expect(button(page, 1, 'Mute')).toHaveAttribute('aria-pressed', 'true')
+  await expect(button(page, 2, 'Solo')).toHaveAttribute('aria-pressed', 'false')
+  await expect(head(page, 2)).not.toHaveAttribute('data-unheard')
+
+  // Scrolled away, the focus stays in its head; once it is past the list, the head goes.
+  await button(page, 1, 'Mute').focus()
+  await arrangement.hover()
+  await page.mouse.wheel(0, 10_000)
+  await expect.poll(() => topTrack(page)).not.toBe('1')
+  await expect(button(page, 1, 'Mute')).toBeFocused()
+  await arrangement.click({ position: { x: 600, y: 200 } })
+  await expect(head(page, 1)).toHaveCount(0)
+
+  // Shift+Tab reaches a head drawn over those in sight, and the sheet scrolls to it.
+  await page.mouse.wheel(0, -10_000)
+  await page.mouse.wheel(0, 640)
+  await expect.poll(() => topTrack(page)).toBe('11')
+  await button(page, 11, 'Mute').focus()
+  await page.keyboard.press('Shift+Tab')
+  await expect(button(page, 10, 'Solo')).toBeFocused()
+  await expect.poll(() => focusSeen(page)).toBe(true)
 })
