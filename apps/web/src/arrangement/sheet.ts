@@ -63,8 +63,9 @@ const sightsOf = (scroller: HTMLElement, down: number) =>
     const sighted = () => {
       const { row, ruler } = MutableRef.get(lengths)
       const top = scroller.scrollTop
-      // Not laid out, or not moved, it keeps the place it had.
+      // Not laid out, or not moved, it keeps the place it had; once moved, back there too it is where it stands.
       const moved = row > 0 && top !== MutableRef.get(placedAt)
+      if (moved) MutableRef.set(placedAt, Number.NaN)
       const at = moved ? top / row : MutableRef.get(place)
       MutableRef.set(place, at)
       Queue.offerUnsafe(queue, { rows: rowsInSight({ top, height: scroller.clientHeight - ruler, row }), down: at })
