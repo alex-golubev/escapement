@@ -48,3 +48,18 @@ export const coreShared = <const Name extends string, I extends CoreServices, S,
     Atom.make((get) => read(Context.getUnsafe(coreIn(get), service), get)),
     { name, schema }
   )
+
+/**
+ * Values of the core's by an argument, such as a track's by its ID: as `coreShared`, each reader reading the one its
+ * `reads` entry selects.
+ */
+export const coreFamily = <const Name extends string, I extends CoreServices, S, Arg, A>(
+  name: Name,
+  schema: Schema.Codec<A, unknown>,
+  service: Context.Key<I, S>,
+  read: (service: S, arg: Arg, get: Atom.AtomContext) => A
+) =>
+  UiAtom.family(
+    Atom.family((arg: Arg) => Atom.make((get) => read(Context.getUnsafe(coreIn(get), service), arg, get))),
+    { name, schema }
+  )

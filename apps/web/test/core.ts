@@ -1,10 +1,10 @@
-import { createProject, followProject, Id, newWriter, setTempo } from '@escapement/model'
+import { createProject, followProject, Id, newWriter, setTempo, type Writer } from '@escapement/model'
 import { type Context, Effect, Layer } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { AtomRegistry } from 'effect/reactivity'
 import * as Y from 'yjs'
 import { coreInRegistry } from '../src/queries/core-shared'
-import { domainOpsLayer } from '../src/services/domain-ops'
+import { type DomainOps, domainOpsLayer } from '../src/services/domain-ops'
 import { ProjectView, projectViewOf } from '../src/services/project-view'
 import { ProjectSession, sessionOf } from '../src/services/session'
 import { turnsLayer } from '../src/services/turns'
@@ -21,20 +21,27 @@ export const withCore =
   <A, E, R>(mount: Effect.Effect<A, E, R>) =>
     Effect.provideContext(mount, core)
 
-/** The core the tempo's field reads and turns, the project at `bpm`. */
-export const tempoCore = (bpm: number) =>
+/**
+ * The core of a new project as `made` writes it, by a writer other than the page: the page's session of it, its edits
+ * and their undo, the turns of its controls.
+ */
+export const sessionCore = (made: (doc: Y.Doc, by: Writer) => void = () => {}) =>
   Effect.suspend(() => {
     const doc = new Y.Doc()
-    createProject(doc, newWriter('test'))
-    setTempo(doc, newWriter('test'), bpm)
+    const by = newWriter('test')
+    createProject(doc, by)
+    made(doc, by)
     return Layer.build(
-      Layer.mergeAll(turnsLayer, coreInRegistry<ProjectSession>()).pipe(
+      Layer.mergeAll(turnsLayer, coreInRegistry<ProjectSession | DomainOps>()).pipe(
         Layer.provideMerge(domainOpsLayer),
         Layer.provideMerge(Layer.effect(ProjectSession, sessionOf(savedIn(doc), newWriter('page')))),
         Layer.provideMerge(AtomRegistry.layer)
       )
     )
   })
+
+/** The core the tempo's field reads and turns, the project at `bpm`. */
+export const tempoCore = (bpm: number) => sessionCore((doc, by) => setTempo(doc, by, bpm))
 
 /** The core the panel reads: a new project's view, its store in memory. */
 export const viewCore = Effect.suspend(() => {
