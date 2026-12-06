@@ -1,4 +1,12 @@
-import { createProject, followProject, Id, newWriter, setTempo, type Writer } from '@escapement/model'
+import {
+  createProject,
+  followProject,
+  Id,
+  newWriter,
+  type ProjectAtoms,
+  setTempo,
+  type Writer
+} from '@escapement/model'
 import { type Context, Effect, Layer } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { AtomRegistry } from 'effect/reactivity'
@@ -21,9 +29,16 @@ export const withCore =
   <A, E, R>(mount: Effect.Effect<A, E, R>) =>
     Effect.provideContext(mount, core)
 
+/** The view of `project`, its store in memory. */
+const memoryView = (project: ProjectAtoms) =>
+  Effect.gen(function* () {
+    const store = yield* Effect.provide(Effect.service(KeyValueStore.KeyValueStore), KeyValueStore.layerMemory)
+    return yield* projectViewOf(yield* viewStoreOf(store, Id('project'), () => true), project)
+  })
+
 /**
- * The core of a new project as `made` writes it, by a writer other than the page: the page's session of it, its edits
- * and their undo, the turns of its controls.
+ * The core of a new project as `made` writes it, by a writer other than the page: the page's session of it and its
+ * view, its edits and their undo, the turns of its controls.
  */
 export const sessionCore = (made: (doc: Y.Doc, by: Writer) => void = () => {}) =>
   Effect.suspend(() => {
@@ -32,8 +47,16 @@ export const sessionCore = (made: (doc: Y.Doc, by: Writer) => void = () => {}) =
     createProject(doc, by)
     made(doc, by)
     return Layer.build(
-      Layer.mergeAll(turnsLayer, coreInRegistry<ProjectSession | DomainOps>()).pipe(
-        Layer.provideMerge(domainOpsLayer),
+      Layer.mergeAll(turnsLayer, coreInRegistry<ProjectSession | DomainOps | ProjectView>()).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            domainOpsLayer,
+            Layer.effect(
+              ProjectView,
+              Effect.flatMap(ProjectSession, ({ project }) => memoryView(project))
+            )
+          )
+        ),
         Layer.provideMerge(Layer.effect(ProjectSession, sessionOf(savedIn(doc), newWriter('page')))),
         Layer.provideMerge(AtomRegistry.layer)
       )
@@ -49,15 +72,7 @@ export const viewCore = Effect.suspend(() => {
   createProject(doc, newWriter('test'))
   return Layer.build(
     coreInRegistry<ProjectView>().pipe(
-      Layer.provideMerge(
-        Layer.effect(
-          ProjectView,
-          Effect.gen(function* () {
-            const store = yield* Effect.provide(Effect.service(KeyValueStore.KeyValueStore), KeyValueStore.layerMemory)
-            return yield* projectViewOf(yield* viewStoreOf(store, Id('project'), () => true), yield* followProject(doc))
-          })
-        )
-      ),
+      Layer.provideMerge(Layer.effect(ProjectView, Effect.flatMap(followProject(doc), memoryView))),
       Layer.provideMerge(AtomRegistry.layer)
     )
   )

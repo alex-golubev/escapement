@@ -14,11 +14,23 @@ import {
 } from '@escapement/model'
 import { Context, Effect, Option } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
-import { Component } from 'effect/ui'
+import { Component, Mount } from 'effect/ui'
 import { BrowserHost } from 'effect/ui/html'
+import { HtmlScene } from 'effect/ui/html/testing'
+import { Scene, Story } from 'effect/ui/testing'
 import * as Y from 'yjs'
-import { Arrangement, rulerBars } from '../../src/arrangement/arrangement'
-import { mixText } from '../../src/arrangement/head'
+import {
+  Arrangement,
+  ArrangementMessage,
+  ArrangementNoDeps,
+  DrawPlayhead,
+  rulerBars,
+  ScrollDown,
+  ScrolledDownShared,
+  TrackIdsShared
+} from '../../src/arrangement/arrangement'
+import { Head, mixText } from '../../src/arrangement/head'
+import { SheetEvent, SheetScroll } from '../../src/arrangement/sheet'
 import { DomainOps } from '../../src/services/domain-ops'
 import { EngineState } from '../../src/services/engine-host'
 import { ProjectSession } from '../../src/services/session'
@@ -41,6 +53,7 @@ const drawn = (core: Core) =>
     const heads = () =>
       Array.from(element.querySelectorAll<HTMLElement>('ol[aria-label="Tracks"] > .head'), (head) => ({
         row: head.style.getPropertyValue('--row'),
+        of: `${head.getAttribute('aria-posinset')} of ${head.getAttribute('aria-setsize')}`,
         colour: head.style.getPropertyValue('--colour'),
         name: text(head, '.head__name'),
         instrument: text(head, '.head__instrument'),
@@ -96,8 +109,22 @@ describe('the Arrangement', () => {
       const { region, heads, none } = yield* drawn(core)
       yield* until(() => heads().length === 2)
       expect(heads()).toEqual([
-        { row: '0', colour: trackColours[0].colour, name: '01 Bass', instrument: 'Synth', mix: 'C • −5.2 dB' },
-        { row: '1', colour: trackColours[1].colour, name: '02 Synth 2', instrument: 'Synth', mix: 'L14 • 0.0 dB' }
+        {
+          row: '0',
+          of: '1 of 2',
+          colour: trackColours[0].colour,
+          name: '01 Bass',
+          instrument: 'Synth',
+          mix: 'C • −5.2 dB'
+        },
+        {
+          row: '1',
+          of: '2 of 2',
+          colour: trackColours[1].colour,
+          name: '02 Synth 2',
+          instrument: 'Synth',
+          mix: 'L14 • 0.0 dB'
+        }
       ])
       expect(region()?.style.getPropertyValue('--tracks')).toBe('2')
       expect(none()).toBeUndefined()
@@ -141,6 +168,7 @@ describe('the Arrangement', () => {
       const { heads, add, region } = yield* drawn(core)
       add()
       yield* until(() => heads().length === 2)
+      expect(heads().map(({ of }) => of)).toEqual(['1 of 2', '2 of 2'])
       expect(heads()[1]).toMatchObject({ row: '1', name: '02 Synth 2', instrument: 'Synth' })
       expect(region()?.style.getPropertyValue('--tracks')).toBe('2')
       expect(Context.get(core, DomainOps).undo()).toBe(true)
@@ -158,6 +186,40 @@ describe('the Arrangement', () => {
       yield* until(() => heads().length === 1)
       expect(none()).toBeUndefined()
     }).pipe(Effect.scoped)
+  )
+})
+
+const scrolled = (event: SheetEvent) => ArrangementMessage.Scrolled({ event })
+
+/** The IDs of `count` tracks, in order. */
+const ids = (count: number) => Array.from({ length: count }, (_, at) => Id(`track-${at}`))
+
+describe('the sheet', () => {
+  it.effect('draws as many tracks as are in sight, keeps the place once it stands in the view', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ArrangementNoDeps, {})
+      s.shared(TrackIdsShared, ids(500))
+        .shared(ScrolledDownShared, 0)
+        .send(scrolled(SheetEvent.Sighted({ rows: { from: 7, to: Option.some(18) } })))
+      expect(s.model.rows).toEqual({ from: 7, to: Option.some(18) })
+      s.send(scrolled(SheetEvent.Stood({ down: 10.25 })))
+        .expectExact(ScrollDown.make({ down: 10.25 }))
+        .resolve(ScrollDown, Component.noop)
+    })
+  )
+
+  it.effect('opens where the view has it; a head each row in sight, with its row among all', () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ArrangementNoDeps, {})
+      s.shared(TrackIdsShared, ids(6))
+        .shared(ScrolledDownShared, 1.5)
+        .given({ rows: { from: 2, to: Option.some(4) } })
+        .expectMount(SheetScroll({ down: 1.5 }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event }))))
+        .expectMount(DrawPlayhead())
+      expect(Scene.children(s.view, Head).map(({ key, props }) => ({ key, props }))).toEqual(
+        [2, 3].map((row) => ({ key: `track-${row}`, props: { track: `track-${row}`, row, of: 6 } }))
+      )
+    })
   )
 })
 

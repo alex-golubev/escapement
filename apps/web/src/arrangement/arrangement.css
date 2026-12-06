@@ -1,3 +1,16 @@
+/* Lengths, so the sheet reads them in pixels: what rows are in sight, and how far down a track is. */
+@property --row-h {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --ruler-h {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0;
+}
+
 /*
  * The heads on the left, the ruler along the top, the lanes under it: one sheet, scrolled down under the ruler. The
  * playhead stands across the ruler and the lanes in sight. `--beats`, a bar's, `--bars`, the ruler's, and `--tracks`

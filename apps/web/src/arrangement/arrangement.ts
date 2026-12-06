@@ -1,7 +1,7 @@
 import { ticksPerQuarter } from '@escapement/engine-description'
 import { barTicks, storedId } from '@escapement/model'
-import { Effect, Schema } from 'effect'
-import { Command, Component, UiSchema } from 'effect/ui'
+import { Effect, Layer, Option, Schema } from 'effect'
+import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Plus } from 'lucide'
 import { setStyleVar } from '../components/frame-writes'
@@ -10,8 +10,10 @@ import { Icon } from '../components/icons'
 import { logged } from '../components/logged'
 import { coreShared } from '../queries/core-shared'
 import { DomainOps } from '../services/domain-ops'
+import { ProjectView } from '../services/project-view'
 import { ProjectSession } from '../services/session'
 import { Head } from './head'
+import { Rows, SheetEvent, SheetScroll } from './sheet'
 import './arrangement.css'
 
 /** The bars the ruler numbers, the lanes' lines as far: wider than a window gets, as the ruler doesn't scroll. */
@@ -32,6 +34,25 @@ export const TrackIdsShared = coreShared('TrackIds', Schema.Array(storedId), Pro
   get(session.project.trackIds)
 )
 
+/** How far the Arrangement is scrolled down, in tracks. */
+export const ScrolledDownShared = coreShared('ScrolledDown', Schema.Finite, ProjectView, (view, get) =>
+  get(view.arrangementScroll.down)
+)
+
+/** The Arrangement scrolled down so many tracks, kept in the view. */
+export class ScrollDown extends Command.Service<ScrollDown>()('arrangement/ScrollDown', {
+  args: { down: Schema.Finite }
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      ProjectView,
+      (view) =>
+        ({ down }) =>
+          logged(Effect.sync(() => view.scrollArrangement('down', down)))
+    )
+  )
+}
+
 /** A track after the others, playing a synth: a step of undo. */
 export class AddTrack extends Command.Service<AddTrack>()('arrangement/AddTrack') {
   static readonly layer = this.toLayer(
@@ -40,63 +61,81 @@ export class AddTrack extends Command.Service<AddTrack>()('arrangement/AddTrack'
 }
 
 export const ArrangementMessage = UiSchema.TaggedEnum({
-  ClickedAddTrack: {}
+  ClickedAddTrack: {},
+  Scrolled: { event: SheetEvent }
 })
 
 /**
  * The tracks' heads on the left, a row each, + Track under them; the bars along the ruler and down the lanes, and the
- * playhead across them, drawn every frame. The heads and the lanes scroll down under the ruler.
+ * playhead across them, drawn every frame. The heads and the lanes scroll down under the ruler, as far as the view
+ * keeps: only the heads in sight are drawn, and three each way.
  */
 export const ArrangementNoDeps = Html.component({
   name: 'Arrangement',
-  model: Schema.Struct({}),
+  model: Schema.Struct({ rows: Rows }),
   message: ArrangementMessage,
-  reads: { tracks: TrackIdsShared }
+  reads: { tracks: TrackIdsShared, down: ScrolledDownShared }
 }).make({
-  init: () => ({}),
-  update: { ClickedAddTrack: ($) => $.run(AddTrack.make()) },
-  view: (h) => {
-    const { tracks } = h.reads
+  init: () => ({ rows: { from: 0, to: Option.some(0) } }),
+  update: {
+    ClickedAddTrack: ($) => $.run(AddTrack.make()),
+    Scrolled: ($, { event }) =>
+      SheetEvent.match(event, {
+        Sighted: ({ rows }) => $.evolve({ rows }),
+        Stood: ({ down }) => $.run(ScrollDown.make({ down }))
+      })
+  },
+  view: (h, { rows }) => {
+    const { tracks, down } = h.reads
     return h.section
       .class('arrangement')
       .attr('aria-label', 'Arrangement')
       .style({ '--beats': String(barBeats), '--bars': String(rulerBars), '--tracks': String(tracks.length) })
       .children(
-        h.div.class('arrangement__scroller').children(
-          h.div.class('arrangement__sheet').children(
-            h.div
-              .class('arrangement__corner cap')
-              .children(h.span.children('Track name'), h.span.children('In / Pan · Vol')),
-            h.div
-              .class('ruler')
-              .attr('aria-hidden', 'true')
-              .children(
-                ...Array.from({ length: rulerBars }, (_, bar) => h.span.class('ruler__bar').children(barText(bar)))
+        h.div
+          .class('arrangement__scroller')
+          .onMount(SheetScroll({ down }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event }))))
+          .children(
+            h.div.class('arrangement__sheet').children(
+              h.div
+                .class('arrangement__corner cap')
+                .children(h.span.children('Track name'), h.span.children('In / Pan · Vol')),
+              h.div
+                .class('ruler')
+                .attr('aria-hidden', 'true')
+                .children(
+                  ...Array.from({ length: rulerBars }, (_, bar) => h.span.class('ruler__bar').children(barText(bar)))
+                ),
+              h.div.class('heads').children(
+                h.ol
+                  .class('heads__list')
+                  .attr('aria-label', 'Tracks')
+                  .children(
+                    ...tracks
+                      .slice(rows.from, Option.getOrUndefined(rows.to))
+                      .map((track, at) =>
+                        Head(h, { key: track, props: { track, row: rows.from + at, of: tracks.length } })
+                      )
+                  ),
+                h.div.class('heads__add').children(
+                  h.button
+                    .class('btn')
+                    .attrs({
+                      type: 'button',
+                      'aria-label': 'Add a track',
+                      'data-hint': 'Add a track playing a synth, after the last'
+                    })
+                    .on('click', ArrangementMessage.ClickedAddTrack())
+                    .children(Icon(h, Plus), 'Track')
+                )
               ),
-            h.div.class('heads').children(
-              h.ol
-                .class('heads__list')
-                .attr('aria-label', 'Tracks')
-                .children(...tracks.map((track, row) => Head(h, { key: track, props: { track, row } }))),
-              h.div.class('heads__add').children(
-                h.button
-                  .class('btn')
-                  .attrs({
-                    type: 'button',
-                    'aria-label': 'Add a track',
-                    'data-hint': 'Add a track playing a synth, after the last'
-                  })
-                  .on('click', ArrangementMessage.ClickedAddTrack())
-                  .children(Icon(h, Plus), 'Track')
-              )
-            ),
-            h.div.class('lanes'),
-            h.div.class('playhead').attr('aria-hidden', 'true').onMount(DrawPlayhead())
-          )
-        ),
+              h.div.class('lanes'),
+              h.div.class('playhead').attr('aria-hidden', 'true').onMount(DrawPlayhead())
+            )
+          ),
         tracks.length === 0 ? h.p.class('arrangement__none').children('No tracks yet: + Track adds one') : null
       )
   }
 })
 
-export const Arrangement = ArrangementNoDeps.pipe(Component.provide(AddTrack.layer))
+export const Arrangement = ArrangementNoDeps.pipe(Component.provide(Layer.mergeAll(AddTrack.layer, ScrollDown.layer)))

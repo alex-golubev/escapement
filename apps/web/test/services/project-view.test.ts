@@ -189,9 +189,9 @@ it.live('the scroll is written once it stands, the rest at once; opened again, t
     yield* Effect.scoped(
       Effect.gen(function* () {
         const view = yield* projectViewOf(watched, yield* followProject(doc))
-        Array.from({ length: 3 }, (_, step) => registry.set(view.arrangementScroll.down, (step + 1) * 0.5))
-        registry.set(view.arrangementScroll.across, 3.75)
-        registry.set(view.rackScroll, 3.75)
+        Array.from({ length: 3 }, (_, step) => view.scrollArrangement('down', (step + 1) * 0.5))
+        view.scrollArrangement('across', 3.75)
+        view.scrollRack(3.75)
         view.resized(44, true)
         yield* Effect.yieldNow
         expect(written().map(({ panel, scroll }) => ({ panel, scroll }))).toEqual([
