@@ -12,6 +12,9 @@ const topTrack = (page: Page) =>
     return head?.getAttribute('aria-posinset')
   })
 
+/** How far down the project opens, in tracks: kept none, at the top. */
+const opensDown = async (page: Page) => (await keptDown(page)) ?? 0
+
 /** How far down the page keeps the project's Arrangement, in tracks: as Effect's store in IndexedDB holds its view. */
 const keptDown = (page: Page) =>
   page.evaluate(
@@ -38,7 +41,8 @@ test('only the heads in sight are drawn, each saying its place among all; the sh
   await newProject(page)
   const add = page.getByRole('button', { name: 'Add a track', exact: true })
   await Array.from({ length: 30 }).reduce<Promise<void>>((before) => before.then(() => add.click()), Promise.resolve())
-  // Each click scrolled + Track into sight: the sheet is at its end.
+  // Each click scrolled + Track into sight: the sheet is at its end, and keeps that place.
+  await expect.poll(() => opensDown(page)).toBeGreaterThan(0)
   await expect(heads(page).last()).toHaveAttribute('aria-setsize', '30')
   await expect(heads(page).last()).toHaveAttribute('aria-posinset', '30')
   expect(await heads(page).count()).toBeLessThan(15)
@@ -46,6 +50,8 @@ test('only the heads in sight are drawn, each saying its place among all; the sh
   await page.mouse.wheel(0, -10_000)
   await expect.poll(() => topTrack(page)).toBe('1')
   await expect(heads(page).first()).toHaveAttribute('aria-posinset', '1')
+  // Back where it opened, it keeps that place again.
+  await expect.poll(() => opensDown(page)).toBe(0)
 
   // 10.6 tracks of 4rem at 16px: the 11th on top, past its middle.
   await page.mouse.wheel(0, 680)
