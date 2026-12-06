@@ -27,10 +27,17 @@ export interface ProjectView {
   /** The panel as high as `share`, or folded, keeping the share it had to unfold to. */
   readonly resized: (share: number, folded: boolean) => void
   /** How far the Arrangement is scrolled, in tracks and bars: kept as the middle shows another, written once it stands. */
-  readonly arrangementScroll: { readonly down: Atom.Writable<number>; readonly across: Atom.Writable<number> }
+  readonly arrangementScroll: { readonly [A in ArrangementAxis]: Atom.Atom<number> }
+  /** The Arrangement scrolled down so many tracks, or across so many bars. */
+  readonly scrollArrangement: (axis: ArrangementAxis, to: number) => void
   /** How far the mixer's rack is scrolled across, in strips: kept as the Arrangement's is. */
-  readonly rackScroll: Atom.Writable<number>
+  readonly rackScroll: Atom.Atom<number>
+  /** The rack scrolled across so many strips. */
+  readonly scrollRack: (strips: number) => void
 }
+
+/** Down, in tracks; across, in bars. */
+export type ArrangementAxis = 'down' | 'across'
 
 export const ProjectView = Context.Service<ProjectView>('ProjectView')
 
@@ -105,7 +112,9 @@ export const projectViewOf = Effect.fnUntraced(function* (store: ViewStore, proj
     panel: byContent((get) => get(state).panel).pipe(Atom.keepAlive),
     resized: (share, folded) => placing((panel) => (folded ? { ...panel, folded } : { share, folded })),
     arrangementScroll,
-    rackScroll
+    scrollArrangement: (axis, to) => registry.set(arrangementScroll[axis], to),
+    rackScroll,
+    scrollRack: (strips) => registry.set(rackScroll, strips)
   }
   return view
 })

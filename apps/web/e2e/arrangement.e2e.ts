@@ -1,0 +1,68 @@
+import { expect, type Page } from '@playwright/test'
+import { newProject, reload, test } from './page'
+
+const heads = (page: Page) => page.getByRole('list', { name: 'Tracks' }).getByRole('listitem')
+
+/** The number of the track at the top of the sheet in sight, just under the ruler. */
+const topTrack = (page: Page) =>
+  page.evaluate(() => {
+    const ruler = document.querySelector('.ruler')?.getBoundingClientRect()
+    const list = document.querySelector('ol[aria-label="Tracks"]')?.getBoundingClientRect()
+    const head = document.elementFromPoint((list?.left ?? 0) + 8, (ruler?.bottom ?? 0) + 2)?.closest('.head')
+    return head?.getAttribute('aria-posinset')
+  })
+
+/** How far down the page keeps the project's Arrangement, in tracks: as Effect's store in IndexedDB holds its view. */
+const keptDown = (page: Page) =>
+  page.evaluate(
+    async (key) => {
+      const open = Promise.withResolvers<IDBDatabase>()
+      const opening = indexedDB.open('escapement-view')
+      opening.onsuccess = () => open.resolve(opening.result)
+      opening.onerror = () => open.reject(opening.error)
+      const db = await open.promise
+      const read = Promise.withResolvers<{ readonly value: string } | undefined>()
+      const getting = db.transaction('entries', 'readonly').objectStore('entries').get(key)
+      getting.onsuccess = () => read.resolve(getting.result)
+      getting.onerror = () => read.reject(getting.error)
+      const entry = await read.promise.finally(() => db.close())
+      return entry === undefined ? undefined : JSON.parse(entry.value).scroll.arrangement.down
+    },
+    `layout:${new URL(page.url()).pathname.split('/').at(-1)}`
+  )
+
+test('only the heads in sight are drawn, each saying its place among all; the sheet keeps its place in tracks as the page opens again and the window grows', async ({
+  page
+}) => {
+  await page.goto('/')
+  await newProject(page)
+  const add = page.getByRole('button', { name: 'Add a track', exact: true })
+  await Array.from({ length: 30 }).reduce<Promise<void>>((before) => before.then(() => add.click()), Promise.resolve())
+  // Each click scrolled + Track into sight: the sheet is at its end.
+  await expect(heads(page).last()).toHaveAttribute('aria-setsize', '30')
+  await expect(heads(page).last()).toHaveAttribute('aria-posinset', '30')
+  expect(await heads(page).count()).toBeLessThan(15)
+  await page.getByRole('region', { name: 'Arrangement', exact: true }).hover()
+  await page.mouse.wheel(0, -10_000)
+  await expect.poll(() => topTrack(page)).toBe('1')
+  await expect(heads(page).first()).toHaveAttribute('aria-posinset', '1')
+
+  // 10.6 tracks of 4rem at 16px: the 11th on top, past its middle.
+  await page.mouse.wheel(0, 680)
+  await expect.poll(() => topTrack(page)).toBe('11')
+  await expect(heads(page).first()).toHaveAttribute('aria-posinset', '8')
+  await expect.poll(() => keptDown(page)).toBeCloseTo(10.625, 1)
+  await reload(page)
+  await expect.poll(() => topTrack(page)).toBe('11')
+
+  // Wider, the rem is too: the rows are higher, the same track on top.
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await expect.poll(() => topTrack(page)).toBe('11')
+  expect(await heads(page).count()).toBeLessThan(30)
+
+  // Scrolled to the end, + Track's track is drawn in sight.
+  await page.mouse.wheel(0, 10_000)
+  await add.click()
+  await expect(heads(page).last()).toHaveAttribute('aria-posinset', '31')
+  await expect(heads(page).last()).toBeInViewport()
+})

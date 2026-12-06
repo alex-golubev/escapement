@@ -53,7 +53,8 @@ export const mixText = ({ pan, volume }: Pick<TrackHead, 'pan' | 'volume'>) =>
  */
 export const Head = Html.component({
   name: 'Head',
-  props: Schema.Struct({ track: storedId, row: Schema.Int }),
+  /** Its row, from 0, of `of`. */
+  props: Schema.Struct({ track: storedId, row: Schema.Int, of: Schema.Int }),
   model: Schema.Struct({}),
   message: Schema.Never,
   reads: { head: { owner: TrackHeadShared, select: (_model, { track }) => track } }
@@ -62,12 +63,15 @@ export const Head = Html.component({
   update: ($) => $.model,
   view: (h) => {
     const row = String(h.props.row)
+    // Only the heads in sight are in the list: each says where it is among all.
+    const placed = { 'aria-posinset': String(h.props.row + 1), 'aria-setsize': String(h.props.of) }
     return Option.match(h.reads.head, {
       // A track gone: empty until the list drops it.
-      onNone: () => h.li.class('head').style({ '--row': row }),
+      onNone: () => h.li.class('head').attrs(placed).style({ '--row': row }),
       onSome: (head) =>
         h.li
           .class('head')
+          .attrs(placed)
           .style({ '--row': row, '--colour': head.colour })
           .children(
             h.div
