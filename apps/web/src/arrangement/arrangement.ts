@@ -13,7 +13,7 @@ import { DomainOps } from '../services/domain-ops'
 import { ProjectView } from '../services/project-view'
 import { ProjectSession } from '../services/session'
 import { Head } from './head'
-import { Rows, SheetEvent, SheetScroll } from './sheet'
+import { HeadFocus, hasRow, Rows, SheetEvent, SheetScroll } from './sheet'
 import './arrangement.css'
 
 /** The bars the ruler numbers, the lanes' lines as far: wider than a window gets, as the ruler doesn't scroll. */
@@ -62,30 +62,33 @@ export class AddTrack extends Command.Service<AddTrack>()('arrangement/AddTrack'
 
 export const ArrangementMessage = UiSchema.TaggedEnum({
   ClickedAddTrack: {},
-  Scrolled: { event: SheetEvent }
+  Scrolled: { event: SheetEvent },
+  Focused: { track: Schema.Option(storedId) }
 })
 
 /**
  * The tracks' heads on the left, a row each, + Track under them; the bars along the ruler and down the lanes, and the
  * playhead across them, drawn every frame. The heads and the lanes scroll down under the ruler, as far as the view
- * keeps: only the heads in sight are drawn, and three each way.
+ * keeps: only the heads in sight are drawn, and three each way, and the one with the focus wherever it is.
  */
 export const ArrangementNoDeps = Html.component({
   name: 'Arrangement',
-  model: Schema.Struct({ rows: Rows }),
+  /** The rows in sight; the track whose head has the focus. */
+  model: Schema.Struct({ rows: Rows, focused: Schema.Option(storedId) }),
   message: ArrangementMessage,
   reads: { tracks: TrackIdsShared, down: ScrolledDownShared }
 }).make({
-  init: () => ({ rows: { from: 0, to: Option.some(0) } }),
+  init: () => ({ rows: { from: 0, to: Option.some(0) }, focused: Option.none() }),
   update: {
     ClickedAddTrack: ($) => $.run(AddTrack.make()),
     Scrolled: ($, { event }) =>
       SheetEvent.match(event, {
         Sighted: ({ rows }) => $.evolve({ rows }),
         Stood: ({ down }) => $.run(ScrollDown.make({ down }))
-      })
+      }),
+    Focused: ($, { track }) => $.evolve({ focused: track })
   },
-  view: (h, { rows }) => {
+  view: (h, { rows, focused }) => {
     const { tracks, down } = h.reads
     return h.section
       .class('arrangement')
@@ -109,13 +112,16 @@ export const ArrangementNoDeps = Html.component({
               h.div.class('heads').children(
                 h.ol
                   .class('heads__list')
-                  .attr('aria-label', 'Tracks')
+                  // A list to Safari too, with no marks: each head says where it stands among all.
+                  .attrs({ role: 'list', 'aria-label': 'Tracks' })
+                  .onMount(HeadFocus().pipe(Mount.map((track) => ArrangementMessage.Focused({ track }))))
                   .children(
-                    ...tracks
-                      .slice(rows.from, Option.getOrUndefined(rows.to))
-                      .map((track, at) =>
-                        Head(h, { key: track, props: { track, row: rows.from + at, of: tracks.length } })
-                      )
+                    // Out of sight, the focus stays in its head: not lost to the page.
+                    ...tracks.flatMap((track, row) =>
+                      hasRow(rows, row) || Option.contains(focused, track)
+                        ? [Head(h, { key: track, props: { track, row, of: tracks.length } })]
+                        : []
+                    )
                   ),
                 h.div.class('heads__add').children(
                   h.button

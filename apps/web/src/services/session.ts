@@ -16,6 +16,7 @@ import {
   noAuditions,
   noHolds,
   type ProjectAtoms,
+  toggledSolo,
   type Writer
 } from '@escapement/model'
 import { Context, Effect, Layer, type Option, Schema } from 'effect'
@@ -39,7 +40,9 @@ export interface ProjectSession {
   readonly writer: Writer
   readonly project: ProjectAtoms
   /** This page's own: it lasts as long as the page, and not past a reload. */
-  readonly listening: Atom.Writable<Listening>
+  readonly listening: Atom.Atom<Listening>
+  /** The track into this page's solo if it wasn't, out of it if it was. */
+  readonly toggleSolo: (track: Id) => void
   /** The controls this page turns now, also its own. */
   readonly holds: Atom.Writable<Holds>
   /** The notes this page plays by hand now, to hear them, also its own. */
@@ -86,6 +89,7 @@ export const sessionOf = Effect.fnUntraced(function* (
     writer,
     project,
     listening,
+    toggleSolo: (track) => registry.update(listening, (now) => toggledSolo(now, track)),
     holds,
     auditions,
     audition: (note) => {

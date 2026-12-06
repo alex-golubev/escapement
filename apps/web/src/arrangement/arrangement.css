@@ -39,6 +39,8 @@
   container-type: size;
   overflow-x: hidden;
   overflow-y: auto;
+  /* What is scrolled to stands under the ruler, not behind it: a page down, a head the focus reaches as it scrolls. */
+  scroll-padding-top: var(--ruler-h);
 }
 
 /* Each part in its place: the playhead stands over the ruler's and the lanes'. */
@@ -119,7 +121,7 @@
   list-style: none;
 }
 
-/* On its row: its colour down the left; its number and name; its instrument, pan and volume. */
+/* On its row: its colour down the left; its number and name, M and S; its instrument, pan and volume. */
 .head {
   position: absolute;
   top: calc(var(--row) * var(--row-h));
@@ -170,6 +172,42 @@
 .head__mix {
   flex: none;
   color: var(--t-hi);
+}
+
+/* Not heard: what it sends dims, the name stays. */
+.head[data-unheard] .head__mix {
+  color: var(--t-lo);
+}
+
+.head__buttons {
+  display: flex;
+  flex: none;
+  gap: var(--u);
+}
+
+/* M and S, small as the prototype's; on, filled amber as Play, in bold. */
+.head__btn {
+  padding: 0.125rem 0.375rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--s-sunk);
+  color: var(--t-lo);
+  font: 0.625rem / 0.9375rem var(--font);
+  cursor: pointer;
+}
+
+.head__btn:hover:not([aria-pressed="true"]) {
+  color: var(--t-hi);
+}
+
+/* Close in: M's ring further out would run into S. */
+.head__btn:focus-visible {
+  outline: 0.125rem solid var(--focus);
+  outline-offset: 0.0625rem;
+}
+
+.head__btn[aria-pressed="true"] {
+  font-weight: 700;
 }
 
 .heads__add {

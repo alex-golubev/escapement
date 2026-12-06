@@ -30,7 +30,7 @@ import {
   TrackIdsShared
 } from '../../src/arrangement/arrangement'
 import { Head, mixText } from '../../src/arrangement/head'
-import { SheetEvent, SheetScroll } from '../../src/arrangement/sheet'
+import { HeadFocus, SheetEvent, SheetScroll } from '../../src/arrangement/sheet'
 import { DomainOps } from '../../src/services/domain-ops'
 import { EngineState } from '../../src/services/engine-host'
 import { ProjectSession } from '../../src/services/session'
@@ -61,7 +61,20 @@ const drawn = (core: Core) =>
       }))
     const none = () => element.querySelector('.arrangement__none')?.textContent
     const add = () => element.querySelector<HTMLButtonElement>('button[aria-label="Add a track"]')?.click()
-    return { ...frames, region, at, heads, none, add }
+    const button = (row: number, label: 'Mute' | 'Solo') =>
+      element.querySelectorAll('ol[aria-label="Tracks"] > .head')[row]?.querySelector(`button[aria-label^="${label} "]`)
+    const press = (row: number, label: 'Mute' | 'Solo') =>
+      button(row, label)?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    /** Each head's M and S, pressed or not, and whether its track is heard. */
+    const listened = () =>
+      Array.from(element.querySelectorAll('ol[aria-label="Tracks"] > .head'), (head) => ({
+        mute: head.querySelector('[aria-label^="Mute "]')?.getAttribute('aria-pressed'),
+        solo: head.querySelector('[aria-label^="Solo "]')?.getAttribute('aria-pressed'),
+        heard: !head.hasAttribute('data-unheard')
+      }))
+    const hint = (row: number, label: 'Mute' | 'Solo') => button(row, label)?.getAttribute('data-hint')
+    const named = (row: number, label: 'Mute' | 'Solo') => button(row, label)?.getAttribute('aria-label')
+    return { ...frames, region, at, heads, none, add, press, listened, hint, named }
   })
 
 /** The IDs of the tracks in the document. */
@@ -176,6 +189,52 @@ describe('the Arrangement', () => {
     }).pipe(Effect.scoped)
   )
 
+  it.live(
+    "M mutes a track for everyone, a step of undo; S is this page's solo, which undo leaves; a track not heard dims",
+    () =>
+      Effect.gen(function* () {
+        const core = yield* sessionCore((doc, by) => {
+          const [bass, keys] = [addTrack(doc, by), addTrack(doc, by)].map(Option.getOrThrow)
+          renameTrack(doc, by, bass, 'Bass')
+          renameTrack(doc, by, keys, 'Keys')
+        })
+        const { listened, press, hint, named } = yield* drawn(core)
+        const as = (mute: boolean, solo: boolean, heard: boolean) => ({ mute: `${mute}`, solo: `${solo}`, heard })
+        yield* until(() => listened().length === 2)
+        expect(listened()).toEqual([as(false, false, true), as(false, false, true)])
+        expect([named(0, 'Mute'), named(1, 'Solo')]).toEqual(['Mute Bass', 'Solo Keys'])
+        expect([hint(0, 'Mute'), hint(0, 'Solo')]).toEqual([
+          'Mute: silence Bass for everyone in the project',
+          'Solo: hear Bass alone, or with the other tracks in your solo. Only for you, the others hear the project'
+        ])
+
+        press(0, 'Mute')
+        yield* until(() => listened()[0]?.mute === 'true')
+        expect(listened()).toEqual([as(true, false, false), as(false, false, true)])
+        expect(hint(0, 'Mute')).toBe('Bass is muted for everyone in the project: click to unmute it')
+
+        press(1, 'Solo')
+        yield* until(() => listened()[1]?.solo === 'true')
+        expect(hint(1, 'Solo')).toBe(
+          'In your solo: you hear Keys and the other tracks in it. Only for you; click to take it out'
+        )
+        // In solo, a muted track is heard.
+        press(0, 'Solo')
+        yield* until(() => listened()[0]?.solo === 'true')
+        expect(listened()).toEqual([as(true, true, true), as(false, true, true)])
+
+        const { undo } = Context.get(core, DomainOps)
+        expect(undo()).toBe(true)
+        yield* until(() => listened()[0]?.mute === 'false')
+        expect(listened()).toEqual([as(false, true, true), as(false, true, true)])
+        expect(undo()).toBe(false)
+
+        press(1, 'Solo')
+        yield* until(() => listened()[1]?.solo === 'false')
+        expect(listened()).toEqual([as(false, true, true), as(false, false, false)])
+      }).pipe(Effect.scoped)
+  )
+
   it.live('with no track, a line says what to do, + Track on top; gone with the first track', () =>
     Effect.gen(function* () {
       const { heads, add, none, region } = yield* drawn(yield* sessionCore())
@@ -194,6 +253,24 @@ const scrolled = (event: SheetEvent) => ArrangementMessage.Scrolled({ event })
 /** The IDs of `count` tracks, in order. */
 const ids = (count: number) => Array.from({ length: count }, (_, at) => Id(`track-${at}`))
 
+/**
+ * The heads drawn, by their key and props, of six tracks with the third and the fourth in sight: the sheet opened `down`
+ * tracks, the focus in the head of `focused`.
+ */
+const headsDrawn = (down: number, focused: Option.Option<Id>) =>
+  Effect.map(HtmlScene.make(ArrangementNoDeps, {}), (s) => {
+    s.shared(TrackIdsShared, ids(6))
+      .shared(ScrolledDownShared, down)
+      .given({ rows: { from: 2, to: Option.some(4) }, focused })
+      .expectMount(SheetScroll({ down }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event }))))
+      .expectMount(HeadFocus().pipe(Mount.map((track) => ArrangementMessage.Focused({ track }))))
+      .expectMount(DrawPlayhead())
+    return Scene.children(s.view, Head).map(({ key, props }) => ({ key, props }))
+  })
+
+/** A head drawn on its row, of `of` tracks. */
+const drawnRow = (of: number) => (row: number) => ({ key: `track-${row}`, props: { track: `track-${row}`, row, of } })
+
 describe('the sheet', () => {
   it.effect('draws as many tracks as are in sight, keeps the place once it stands in the view', () =>
     Effect.gen(function* () {
@@ -205,19 +282,28 @@ describe('the sheet', () => {
       s.send(scrolled(SheetEvent.Stood({ down: 10.25 })))
         .expectExact(ScrollDown.make({ down: 10.25 }))
         .resolve(ScrollDown, Component.noop)
+        .send(ArrangementMessage.Focused({ track: Option.some(Id('track-2')) }))
+      expect(s.model.focused).toEqual(Option.some(Id('track-2')))
     })
   )
 
   it.effect('opens where the view has it; a head each row in sight, with its row among all', () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ArrangementNoDeps, {})
-      s.shared(TrackIdsShared, ids(6))
-        .shared(ScrolledDownShared, 1.5)
-        .given({ rows: { from: 2, to: Option.some(4) } })
-        .expectMount(SheetScroll({ down: 1.5 }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event }))))
-        .expectMount(DrawPlayhead())
-      expect(Scene.children(s.view, Head).map(({ key, props }) => ({ key, props }))).toEqual(
-        [2, 3].map((row) => ({ key: `track-${row}`, props: { track: `track-${row}`, row, of: 6 } }))
+      expect(yield* headsDrawn(1.5, Option.none())).toEqual([2, 3].map(drawnRow(6)))
+    })
+  )
+
+  it.effect('the head with the focus is drawn out of sight too, in its row; with no track of it, none', () =>
+    Effect.gen(function* () {
+      const drawn = yield* Effect.forEach(['track-5', 'track-0', 'gone'], (track) =>
+        headsDrawn(2, Option.some(Id(track)))
+      )
+      expect(drawn).toEqual(
+        [
+          [2, 3, 5],
+          [0, 2, 3],
+          [2, 3]
+        ].map((rows) => rows.map(drawnRow(6)))
       )
     })
   )
