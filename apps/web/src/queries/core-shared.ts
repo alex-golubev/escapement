@@ -1,3 +1,4 @@
+import { byContent } from '@escapement/model'
 import { Context, Effect, Layer, Option, type Schema } from 'effect'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import { UiAtom } from 'effect/ui'
@@ -34,18 +35,26 @@ export const coreInRegistry = <Services extends CoreServices = CoreServices>() =
     })
   )
 
+/** Any of the core's services, as the page's registry has it. */
+export type Core = <I extends CoreServices, S>(service: Context.Key<I, S>) => S
+
+const coreOf =
+  (get: Atom.AtomContext): Core =>
+  (service) =>
+    Context.getUnsafe(coreIn(get), service)
+
 /**
- * A value of the core's for components to read in `reads`: what `read` makes of `service`, as the page's registry has
- * it. Only read: a component changes the core through its services' commands.
+ * A value of the core's for components to read in `reads`: what `read` makes of the core's services, as the page's
+ * registry has them, told only as its content changes. Only read: a component changes the core through its services'
+ * commands.
  */
-export const coreShared = <const Name extends string, I extends CoreServices, S, A>(
+export const coreShared = <const Name extends string, A>(
   name: Name,
   schema: Schema.Codec<A, unknown>,
-  service: Context.Key<I, S>,
-  read: (service: S, get: Atom.AtomContext) => A
+  read: (core: Core, get: Atom.AtomContext) => A
 ) =>
   UiAtom.share(
-    Atom.make((get) => read(Context.getUnsafe(coreIn(get), service), get)),
+    byContent((get) => read(coreOf(get), get)),
     { name, schema }
   )
 
@@ -53,13 +62,12 @@ export const coreShared = <const Name extends string, I extends CoreServices, S,
  * Values of the core's by an argument, such as a track's by its ID: as `coreShared`, each reader reading the one its
  * `reads` entry selects.
  */
-export const coreFamily = <const Name extends string, I extends CoreServices, S, Arg, A>(
+export const coreFamily = <const Name extends string, Arg, A>(
   name: Name,
   schema: Schema.Codec<A, unknown>,
-  service: Context.Key<I, S>,
-  read: (service: S, arg: Arg, get: Atom.AtomContext) => A
+  read: (core: Core, arg: Arg, get: Atom.AtomContext) => A
 ) =>
   UiAtom.family(
-    Atom.family((arg: Arg) => Atom.make((get) => read(Context.getUnsafe(coreIn(get), service), arg, get))),
+    Atom.family((arg: Arg) => byContent((get) => read(coreOf(get), arg, get))),
     { name, schema }
   )

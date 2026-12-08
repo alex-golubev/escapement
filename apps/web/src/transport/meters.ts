@@ -136,7 +136,7 @@ export const MasterMeter = <M>(h: Html.H<M>, clicked: M) =>
     )
 
 /** Whether the engine measures its load: off until asked, and never on a machine with too few cores. */
-export const MeasuringShared = coreShared('Measuring', Measuring, EngineHost, (host, get) => get(host.measuring))
+export const MeasuringShared = coreShared('Measuring', Measuring, (core, get) => get(core(EngineHost).measuring))
 
 export const MetersMessage = UiSchema.TaggedEnum({
   ClickedLoad: {},
