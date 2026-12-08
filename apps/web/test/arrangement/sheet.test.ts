@@ -2,7 +2,9 @@
 import { describe, expect, it } from '@effect/vitest'
 import { Id } from '@escapement/model'
 import { Effect, Option, Queue, Stream } from 'effect'
+import { vi } from 'vitest'
 import { type Holder, hasRow, headFocusIn, rowsInSight } from '../../src/arrangement/sheet'
+import { until } from '../frames'
 
 describe('rowsInSight', () => {
   it('the rows in sight and three each way, from the first, as whole rows', () => {
@@ -50,9 +52,14 @@ describe('headFocusIn', () => {
       document.body.append(heads)
       yield* Effect.addFinalizer(() => Effect.sync(() => heads.remove()))
       const told = yield* Queue.unbounded<Option.Option<Holder>>()
+      const listening = vi.spyOn(heads, 'addEventListener')
+      const observing = yield* Effect.acquireRelease(
+        Effect.sync(() => vi.spyOn(MutationObserver.prototype, 'observe')),
+        (spy) => Effect.sync(() => spy.mockRestore())
+      )
       yield* Effect.forkScoped(Stream.runForEach(headFocusIn(heads), (holder) => Queue.offer(told, holder)))
-      // Listening before the focus moves.
-      yield* Effect.sleep('10 millis')
+      // Listening before the focus moves: to the focus coming and going, and to the heads.
+      yield* until(() => listening.mock.calls.length === 2 && observing.mock.calls.length === 1)
       const next = Queue.take(told).pipe(Effect.timeout('1 second'))
       heads.querySelector<HTMLElement>('[data-track="b"] button')?.focus()
       expect(yield* next).toEqual(Option.some({ track: Id('b'), row: 1 }))
