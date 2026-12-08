@@ -42,8 +42,16 @@ export interface ProjectAtoms {
   readonly arrangementClips: Atom.Atom<ReadonlyArray<ArrangementClip>>
   /** One of `arrangementClips`, by ID. */
   readonly arrangementClip: (id: Id) => Atom.Atom<Option.Option<ArrangementClip>>
+  /**
+   * Those of `arrangementClips` on the track, the earliest first; where they start together, by ID, as there. What
+   * changes on other tracks leaves it as it was.
+   */
+  readonly trackClips: (track: Id) => Atom.Atom<ReadonlyArray<ArrangementClip>>
   readonly master: Atom.Atom<Master>
 }
+
+/** Where clips start: a sort by it keeps those that start together as they were. */
+const byStart = Order.mapInput(Order.Number, ({ tick }: ArrangementClip) => tick)
 
 const keysOf = <F>(map: Stored<Record<string, F>>) => byContent(() => Array.sort(idsOf(map), Order.String))
 
@@ -78,6 +86,9 @@ export const followProject = Effect.fnUntraced(function* (doc: Y.Doc) {
       })
     )
   )
+  const arrangementClips = byContent((get) => get(clipKeys).flatMap((id) => Option.toArray(get(arrangementClip(id)))))
+  const byTrack = Atom.readable((get) => Map.groupBy(get(arrangementClips), ({ track }) => track))
+  const trackClips = Atom.family((track: Id) => byContent((get) => Array.sort(get(byTrack).get(track) ?? [], byStart)))
   const atoms: ProjectAtoms = {
     tempo,
     trackIds,
@@ -86,8 +97,9 @@ export const followProject = Effect.fnUntraced(function* (doc: Y.Doc) {
     patternEnd: endOfPattern,
     clips,
     clip,
-    arrangementClips: byContent((get) => get(clipKeys).flatMap((id) => Option.toArray(get(arrangementClip(id))))),
+    arrangementClips,
     arrangementClip,
+    trackClips,
     master
   }
 

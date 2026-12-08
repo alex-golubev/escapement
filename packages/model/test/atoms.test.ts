@@ -185,6 +185,40 @@ describe('the atoms of a project', () => {
     })
   })
 
+  test("keep a track's clips, the earliest first, and tell them again only as the track's own change", () => {
+    const doc = newProject()
+    const { tracks, clip: first } = ids(doc)
+    const at = (track: Id, bar: number) => ({ track, tick: Tick(bar * barTicks) })
+    following(doc, (atoms, registry) => {
+      const placed = (track: Id) => {
+        const shown = told(registry, atoms.trackClips(track))
+        return () => shown().map((clips) => clips.map(({ id, tick }) => ({ id, bar: tick / barTicks })))
+      }
+      const [onFirst, onSecond, onThird] = [placed(tracks[0]), placed(tracks[1]), placed(tracks[2])]
+      const later = Option.getOrThrow(addClip(doc, by, at(tracks[1], 2)))
+      const sooner = Option.getOrThrow(addClip(doc, by, at(tracks[1], 0)))
+      moveClip(doc, by, first.id, at(tracks[0], 4))
+      moveClip(doc, by, later, at(tracks[0], 4))
+      expect(onSecond()).toEqual([
+        [],
+        [{ id: later, bar: 2 }],
+        [
+          { id: sooner, bar: 0 },
+          { id: later, bar: 2 }
+        ],
+        [{ id: sooner, bar: 0 }]
+      ])
+      expect(onFirst()).toEqual([
+        [{ id: first.id, bar: 0 }],
+        [{ id: first.id, bar: 4 }],
+        [first.id, later].toSorted().map((id) => ({ id, bar: 4 }))
+      ])
+      expect(onThird()).toEqual([[]])
+      // Any ID another client may write: none is a key of a plain object's.
+      expect(['constructor', '__proto__'].map((id) => registry.get(atoms.trackClips(Id(id))))).toEqual([[], []])
+    })
+  })
+
   test('follow the notes of a clip whose map comes from another client before it is read here', () => {
     const doc = newProject()
     const other = new Y.Doc()
