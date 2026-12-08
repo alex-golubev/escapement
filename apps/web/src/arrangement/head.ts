@@ -27,28 +27,24 @@ export const TrackHead = Schema.Struct({
 export type TrackHead = typeof TrackHead.Type
 
 /** A track's head, by its ID; none for a track not live. */
-export const TrackHeadShared = coreFamily(
-  'TrackHead',
-  Schema.Option(TrackHead),
-  ProjectSession,
-  (session, track: Id, get) => {
-    const heard = (param: StripParamId, value: number) =>
-      Option.getOrElse(get(session.held(HoldTarget.TrackStrip({ track, param }))), () => value)
-    return Option.map(
-      get(session.project.track(track)),
-      ({ name, colour, instrument, strip, mute }): TrackHead => ({
-        name,
-        colour,
-        instrument: Option.map(instrument, ({ plugin }) => plugin.label),
-        pan: heard('pan', strip.pan),
-        volume: heard('volume', strip.volume),
-        mute,
-        solo: get(session.isSoloed(track)),
-        heard: get(session.isHeard(track))
-      })
-    )
-  }
-)
+export const TrackHeadShared = coreFamily('TrackHead', Schema.Option(TrackHead), (core, track: Id, get) => {
+  const session = core(ProjectSession)
+  const heard = (param: StripParamId, value: number) =>
+    Option.getOrElse(get(session.held(HoldTarget.TrackStrip({ track, param }))), () => value)
+  return Option.map(
+    get(session.project.track(track)),
+    ({ name, colour, instrument, strip, mute }): TrackHead => ({
+      name,
+      colour,
+      instrument: Option.map(instrument, ({ plugin }) => plugin.label),
+      pan: heard('pan', strip.pan),
+      volume: heard('volume', strip.volume),
+      mute,
+      solo: get(session.isSoloed(track)),
+      heard: get(session.isHeard(track))
+    })
+  )
+})
 
 /** The track muted for everyone in the project, or heard again: a step of undo. */
 export class SetMute extends Command.Service<SetMute>()('arrangement/SetMute', {

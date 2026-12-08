@@ -31,13 +31,11 @@ const scale: TurnScale = {
 
 const shownTempo = (bpm: number) => bpm.toFixed(2)
 
-export const TempoShared = coreShared('Tempo', Schema.Finite, ProjectSession, (session, get) =>
-  get(session.project.tempo)
-)
+export const TempoShared = coreShared('Tempo', Schema.Finite, (core, get) => get(core(ProjectSession).project.tempo))
 
 /** What plays over the project's tempo while this tab or another turns it. */
-export const TempoHeldShared = coreShared('TempoHeld', Schema.Option(Schema.Finite), ProjectSession, (session, get) =>
-  get(session.held(tempo))
+export const TempoHeldShared = coreShared('TempoHeld', Schema.Option(Schema.Finite), (core, get) =>
+  get(core(ProjectSession).held(tempo))
 )
 
 export const TempoMessage = UiSchema.TaggedEnum({

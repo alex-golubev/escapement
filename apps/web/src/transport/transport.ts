@@ -33,11 +33,11 @@ const soundOf = (state: EngineState): Sound =>
     Hung: () => Sound.cases.Hung.make({})
   })
 
-export const SoundShared = coreShared('Sound', Sound, EngineHost, (host, get) => soundOf(get(host.state)))
-export const PlayShared = coreShared('Play', Transport, EngineHost, (host, get) => get(host.transport))
-export const SavingShared = coreShared('Saving', Saving, ProjectSession, (session, get) => get(session.saving))
-export const CanUndoShared = coreShared('CanUndo', Schema.Boolean, DomainOps, (ops, get) => get(ops.canUndo))
-export const CanRedoShared = coreShared('CanRedo', Schema.Boolean, DomainOps, (ops, get) => get(ops.canRedo))
+export const SoundShared = coreShared('Sound', Sound, (core, get) => soundOf(get(core(EngineHost).state)))
+export const PlayShared = coreShared('Play', Transport, (core, get) => get(core(EngineHost).transport))
+export const SavingShared = coreShared('Saving', Saving, (core, get) => get(core(ProjectSession).saving))
+export const CanUndoShared = coreShared('CanUndo', Schema.Boolean, (core, get) => get(core(DomainOps).canUndo))
+export const CanRedoShared = coreShared('CanRedo', Schema.Boolean, (core, get) => get(core(DomainOps).canRedo))
 
 /** A transport button's press: the engine does it, or nothing while it isn't ready. */
 const Press = Schema.Literals(['toStart', 'play', 'stop'])

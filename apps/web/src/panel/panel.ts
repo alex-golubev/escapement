@@ -11,7 +11,7 @@ import { BorderEvent, BorderInput, keyed, placed } from './border'
 import './panel.css'
 
 /** How high the view has the panel, from the page's first drawing on. */
-export const PanelShared = coreShared('PanelHeight', PanelHeight, ProjectView, (view, get) => get(view.panel))
+export const PanelShared = coreShared('PanelHeight', PanelHeight, (core, get) => get(core(ProjectView).panel))
 
 export const PanelMessage = UiSchema.TaggedEnum({
   Bordered: { event: BorderEvent },

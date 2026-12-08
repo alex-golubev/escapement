@@ -30,13 +30,13 @@ export const DrawPlayhead = frameMount('DrawPlayhead', (playhead) => ({ frame })
 })
 
 /** The live tracks, in their order. */
-export const TrackIdsShared = coreShared('TrackIds', Schema.Array(storedId), ProjectSession, (session, get) =>
-  get(session.project.trackIds)
+export const TrackIdsShared = coreShared('TrackIds', Schema.Array(storedId), (core, get) =>
+  get(core(ProjectSession).project.trackIds)
 )
 
 /** How far the Arrangement is scrolled down, in tracks. */
-export const ScrolledDownShared = coreShared('ScrolledDown', Schema.Finite, ProjectView, (view, get) =>
-  get(view.arrangementScroll.down)
+export const ScrolledDownShared = coreShared('ScrolledDown', Schema.Finite, (core, get) =>
+  get(core(ProjectView).arrangementScroll.down)
 )
 
 /** The Arrangement scrolled down so many tracks, kept in the view. */
