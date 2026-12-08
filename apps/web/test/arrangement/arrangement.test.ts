@@ -19,21 +19,22 @@ import { AtomRegistry } from 'effect/reactivity'
 import { Component, MessageLog, Mount } from 'effect/ui'
 import { BrowserHost } from 'effect/ui/html'
 import { HtmlScene } from 'effect/ui/html/testing'
-import { Scene, Story } from 'effect/ui/testing'
+import { Locator, Scene, Story } from 'effect/ui/testing'
 import * as Y from 'yjs'
 import {
   Arrangement,
   ArrangementMessage,
   ArrangementNoDeps,
   DrawPlayhead,
-  rulerBars,
-  ScrollDown,
-  ScrolledDownShared,
+  EndShared,
+  roomBars,
+  ScrolledToShared,
+  ScrollTo,
   TrackIdsShared
 } from '../../src/arrangement/arrangement'
 import { Head, mixText } from '../../src/arrangement/head'
 import { Lane } from '../../src/arrangement/lane'
-import { HeadFocus, type Holder, LaneSpots, SheetEvent, SheetScroll } from '../../src/arrangement/sheet'
+import { HeadFocus, type Holder, LaneSpots, type Place, SheetEvent, SheetScroll } from '../../src/arrangement/sheet'
 import { Panel } from '../../src/panel/panel'
 import { DomainOps } from '../../src/services/domain-ops'
 import { EngineState } from '../../src/services/engine-host'
@@ -170,15 +171,16 @@ describe('the Arrangement', () => {
   it.live("shows what a head's lines say, and the bars numbered along the ruler, their beats marked", () =>
     Effect.gen(function* () {
       const { region } = yield* drawn(yield* sessionCore())
-      // Four beats a bar marked on the ruler; the lanes' lines as far as it numbers the bars.
+      // Four beats a bar marked on the ruler; a bar of a project with no clip, and room past it.
       expect(['--beats', '--bars'].map((name) => region()?.style.getPropertyValue(name))).toEqual([
         '4',
-        String(rulerBars)
+        String(1 + roomBars)
       ])
       expect(region()?.querySelector('.arrangement__corner')?.textContent).toBe('Track nameIn / Pan · Vol')
-      const bars = Array.from(region()?.querySelectorAll('.ruler__bar') ?? [], (bar) => bar.textContent)
-      expect(bars).toHaveLength(rulerBars)
-      expect([bars[0], bars[1], bars.at(-1)]).toEqual(['01.01.00', '02.01.00', '64.01.00'])
+      // Not laid out, the sheet has all its bars in sight.
+      const bars = () => Array.from(region()?.querySelectorAll('.ruler__bar') ?? [], (bar) => bar.textContent)
+      yield* until(() => bars().length === 1 + roomBars)
+      expect([bars()[0], bars()[1], bars().at(-1)]).toEqual(['01.01.00', '02.01.00', '17.01.00'])
     }).pipe(Effect.scoped)
   )
 
@@ -474,23 +476,41 @@ const scrolled = (event: SheetEvent) => ArrangementMessage.Scrolled({ event })
 /** The IDs of `count` tracks, in order. */
 const ids = (count: number) => Array.from({ length: count }, (_, at) => Id(`track-${at}`))
 
+interface Drawing {
+  readonly place?: Place
+  readonly focused?: Option.Option<Holder>
+  /** Where the arrangement ends, in bars. */
+  readonly end?: number
+  readonly reach?: number
+}
+
 /**
- * The heads and the lanes drawn, by their key and props, of six tracks with the third and the fourth in sight: the sheet
- * opened `down` tracks, the focus in the head `focused`.
+ * What the sheet draws of six tracks, the third and the fourth in sight, and of the bars from 16 up to 48: its heads and
+ * lanes, by their key and props; how long it is, in bars, and the bars its ruler numbers. The sheet opened at `place`,
+ * the arrangement ending at `end`, its sight reaching `reach`; the focus in the head `focused`.
  */
-const rowsDrawn = (down: number, focused: Option.Option<Holder>) =>
+const sheetDrawn = ({ place = { down: 1.5, across: 20 }, focused = Option.none(), end = 1, reach = 0 }: Drawing = {}) =>
   Effect.map(HtmlScene.make(ArrangementNoDeps, {}), (s) => {
     s.shared(TrackIdsShared, ids(6))
-      .shared(ScrolledDownShared, down)
-      .given({ rows: { from: 2, to: Option.some(4) }, focused })
-      .expectMount(SheetScroll({ down }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event }))))
+      .shared(ScrolledToShared, place)
+      .shared(EndShared, end)
+      .given({ sight: { rows: { from: 2, to: Option.some(4) }, bars: drawnBars, reach }, focused })
+      .expectMount(SheetScroll({ place }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event }))))
       .expectMount(HeadFocus().pipe(Mount.map((focused) => ArrangementMessage.Focused({ focused }))))
       .expectMount(LaneSpots().pipe(Mount.map((spot) => ArrangementMessage.DoubleClickedLane({ spot }))))
       .expectMount(DrawPlayhead())
     const drawn = (component: typeof Head | typeof Lane) =>
       Scene.children(s.view, component).map(({ key, props }) => ({ key, props }))
-    return { heads: drawn(Head), lanes: drawn(Lane) }
+    const style = Locator.get(s.root, Locator.className('arrangement')).attrs?.style ?? ''
+    return {
+      heads: drawn(Head),
+      lanes: drawn(Lane),
+      length: Number(/--bars:([^;]+)/.exec(style)?.[1]),
+      ruled: Locator.all(s.root, Locator.className('ruler__bar')).map(Locator.textOf)
+    }
   })
+
+const drawnBars = { from: 16, to: Option.some(48) }
 
 /** A head drawn on its row, of `of` tracks. */
 const drawnRow = (of: number) => (row: number) => ({ key: `track-${row}`, props: { track: `track-${row}`, row, of } })
@@ -499,25 +519,41 @@ describe('the sheet', () => {
   it.effect('draws as many tracks as are in sight, keeps the place once it stands in the view', () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ArrangementNoDeps, {})
+      const sight = { rows: { from: 7, to: Option.some(18) }, bars: { from: 16, to: Option.some(64) }, reach: 40 }
       s.shared(TrackIdsShared, ids(500))
-        .shared(ScrolledDownShared, 0)
-        .send(scrolled(SheetEvent.Sighted({ rows: { from: 7, to: Option.some(18) } })))
-      expect(s.model.rows).toEqual({ from: 7, to: Option.some(18) })
-      s.send(scrolled(SheetEvent.Stood({ down: 10.25 })))
-        .expectExact(ScrollDown.make({ down: 10.25 }))
-        .resolve(ScrollDown, Component.noop)
+        .shared(ScrolledToShared, { down: 0, across: 0 })
+        .shared(EndShared, 1)
+        .send(scrolled(SheetEvent.Sighted({ sight })))
+      expect(s.model.sight).toEqual(sight)
+      s.send(scrolled(SheetEvent.Stood({ place: { down: 10.25, across: 30.5 } })))
+        .expectExact(ScrollTo.make({ down: 10.25, across: 30.5 }))
+        .resolve(ScrollTo, Component.noop)
         .send(ArrangementMessage.Focused({ focused: Option.some({ track: Id('track-2'), row: 2 }) }))
       expect(s.model.focused).toEqual(Option.some({ track: Id('track-2'), row: 2 }))
     })
   )
 
-  it.effect('opens where the view has it; a head each row in sight, with its row among all', () =>
-    Effect.gen(function* () {
-      expect(yield* rowsDrawn(1.5, Option.none())).toEqual({
-        heads: [2, 3].map(drawnRow(6)),
-        lanes: [2, 3].map((row) => ({ key: `track-${row}`, props: { track: `track-${row}`, row } }))
+  it.effect(
+    'opens where the view has it; a head and a lane each row in sight, the head with its row among all, the lane with the bars drawn',
+    () =>
+      Effect.gen(function* () {
+        const { heads, lanes } = yield* sheetDrawn()
+        expect(heads).toEqual([2, 3].map(drawnRow(6)))
+        expect(lanes).toEqual(
+          [2, 3].map((row) => ({ key: `track-${row}`, props: { track: `track-${row}`, row, bars: drawnBars } }))
+        )
       })
-    })
+  )
+
+  it.effect(
+    'as long as the arrangement and sixteen bars past its end, never shorter than its sight reaches; the ruler numbers the bars drawn',
+    () =>
+      Effect.gen(function* () {
+        const drawn = yield* Effect.forEach([{ end: 1 }, { end: 40 }, { end: 1, reach: 60 }], sheetDrawn)
+        expect(drawn.map(({ length }) => length)).toEqual([17, 56, 60])
+        const { ruled } = drawn[0]
+        expect([ruled.length, ruled[0], ruled.at(-1)]).toEqual([32, '17.01.00', '48.01.00'])
+      })
   )
 
   it.effect(
@@ -531,7 +567,11 @@ describe('the sheet', () => {
             { track: Id('track-0'), row: 1 },
             { track: Id('gone'), row: 5 }
           ],
-          (focused) => Effect.map(rowsDrawn(2, Option.some(focused)), ({ heads }) => heads)
+          (focused) =>
+            Effect.map(
+              sheetDrawn({ place: { down: 2, across: 0 }, focused: Option.some(focused) }),
+              ({ heads }) => heads
+            )
         )
         expect(drawn).toEqual(
           [

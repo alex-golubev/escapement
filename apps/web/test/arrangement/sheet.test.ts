@@ -5,12 +5,15 @@ import { Effect, Option, Queue, Stream } from 'effect'
 import { vi } from 'vitest'
 import {
   barAt,
+  barsInSight,
   type Holder,
-  hasRow,
   headFocusIn,
   type LaneSpot,
   laneSpotsIn,
-  rowsInSight
+  meets,
+  reachOf,
+  rowsInSight,
+  within
 } from '../../src/arrangement/sheet'
 import { until } from '../frames'
 
@@ -39,11 +42,67 @@ describe('rowsInSight', () => {
   })
 })
 
-describe('hasRow', () => {
+describe('barsInSight', () => {
+  it('the pieces of sixteen bars in sight and one each way, from the first, as whole pieces', () => {
+    expect(
+      [
+        { left: 0, width: 1312, bar: 64 },
+        { left: 1056, width: 1312, bar: 64 },
+        { left: 3 * 16 * 64, width: 16 * 64, bar: 64 }
+      ].map(barsInSight)
+    ).toEqual([
+      { from: 0, to: Option.some(48) },
+      { from: 0, to: Option.some(64) },
+      { from: 32, to: Option.some(80) }
+    ])
+  })
+
+  it('all of them on a sheet not laid out', () => {
+    expect([0, Number.NaN].map((bar) => barsInSight({ left: 0, width: 0, bar }))).toEqual([
+      { from: 0, to: Option.none() },
+      { from: 0, to: Option.none() }
+    ])
+  })
+})
+
+describe('reachOf', () => {
+  it('the end of the piece the sight reaches once scrolled across, as long as the sheet at most; none at the start, or not laid out', () => {
+    const long = 85 * 64
+    expect(
+      [
+        { left: 32, width: 1312, long, bar: 64 },
+        { left: 32 * 64 - 1312, width: 1312, long, bar: 64 },
+        { left: 32 * 64 - 1311, width: 1312, long, bar: 64 },
+        // At its end.
+        { left: 37 * 64 - 1312, width: 1312, long: 37 * 64, bar: 64 },
+        { left: 0, width: 1312, long, bar: 64 },
+        { left: 32, width: 1312, long, bar: 0 }
+      ].map(reachOf)
+    ).toEqual([32, 32, 48, 37, 0, 0])
+  })
+})
+
+describe('within', () => {
   it('from the first up to the last, not with it; with no last, every one past the first', () => {
     const rows = { from: 2, to: Option.some(4) }
-    expect([1, 2, 3, 4].map((row) => hasRow(rows, row))).toEqual([false, true, true, false])
-    expect([0, 499].map((row) => hasRow({ from: 0, to: Option.none() }, row))).toEqual([true, true])
+    expect([1, 2, 3, 4].map((row) => within(rows, row))).toEqual([false, true, true, false])
+    expect([0, 499].map((row) => within({ from: 0, to: Option.none() }, row))).toEqual([true, true])
+  })
+})
+
+describe('meets', () => {
+  it('whether what lasts from its start up to its end is in the span at all', () => {
+    const bars = { from: 16, to: Option.some(48) }
+    expect(
+      [
+        [0, 16],
+        [8, 16.25],
+        [47, 48],
+        [48, 50],
+        [0, 100]
+      ].map(([start, end]) => meets(bars, start, end))
+    ).toEqual([false, true, true, false, true])
+    expect(meets({ from: 16, to: Option.none() }, 1000, 1001)).toBe(true)
   })
 })
 

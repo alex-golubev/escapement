@@ -1,89 +1,177 @@
 import { Id, storedId } from '@escapement/model'
-import { Effect, Filter, MutableRef, Option, Queue, Schema, Stream } from 'effect'
+import { Effect, Filter, MutableRef, Option, Queue, Record, Schema, Stream } from 'effect'
 import { Mount, UiSchema } from 'effect/ui'
 
 /** Rows drawn past those in sight, above and below: a quick scroll finds them there. */
 const overscan = 3
 
-/** How long a scroll stands still before its place is told: scrolling moves it many times a second. */
-const scrollStands = '200 millis'
+/** Bars are drawn in pieces so long: those in sight and one each way, told again only as a scroll reaches another. */
+const piece = 16
 
-/** The rows from `from` up to `to`, not with it; with none, to the last. */
-export const Rows = Schema.Struct({ from: Schema.Int, to: Schema.Option(Schema.Int) })
-export type Rows = typeof Rows.Type
+/** From `from` up to `to`, not with it; with none, to the last. */
+export const Span = Schema.Struct({ from: Schema.Int, to: Schema.Option(Schema.Int) })
+export type Span = typeof Span.Type
 
-const sameRows = Schema.toEquivalence(Rows)
+const untilOf = ({ to }: Span) => Option.getOrElse(to, () => Number.POSITIVE_INFINITY)
 
-export const hasRow = ({ from, to }: Rows, row: number) =>
-  row >= from && row < Option.getOrElse(to, () => Number.POSITIVE_INFINITY)
+export const within = (span: Span, at: number) => at >= span.from && at < untilOf(span)
+
+/** Whether what lasts from `start` up to `end` is in the span at all. */
+export const meets = (span: Span, start: number, end: number) => start < untilOf(span) && end > span.from
+
+/** On a sheet not laid out, which can't tell what is in sight: all. */
+const all: Span = { from: 0, to: Option.none() }
+
+/**
+ * What of the sheet is drawn: the rows in sight and three each way, the pieces of bars in sight and one each way; and
+ * how far its sight reaches, in bars, which the sheet is never shorter than: a clip gone at its end doesn't take it from
+ * under the view.
+ */
+export const Sight = Schema.Struct({ rows: Span, bars: Span, reach: Schema.Int })
+export type Sight = typeof Sight.Type
+
+const sameSight = Schema.toEquivalence(Sight)
+
+/** Where the sheet stands: so many tracks down, so many bars across. */
+export const Place = Schema.Struct({ down: Schema.Finite, across: Schema.Finite })
+export type Place = typeof Place.Type
+
+const samePlace = Schema.toEquivalence(Place)
 
 /** What the sheet tells as it scrolls and resizes. */
 export const SheetEvent = UiSchema.TaggedEnum({
-  /** The rows in sight and three each way, once they change. */
-  Sighted: { rows: Rows },
-  /** Scrolled down so many tracks, once it stands. */
-  Stood: { down: Schema.Finite }
+  /** What of it is drawn, once it changes. */
+  Sighted: { sight: Sight },
+  /** Where it stands, once it stands. */
+  Stood: { place: Place }
 })
 export type SheetEvent = typeof SheetEvent.Type
 
-/** In pixels: how far the heads are scrolled, how high they are in sight, how high a row is. */
-interface Sight {
+/**
+ * In pixels: how far the sheet is scrolled down and across, how much of it is in sight under the ruler and right of the
+ * heads, how wide its bars are, how high a row is and how wide a bar.
+ */
+interface Seen {
   readonly top: number
+  readonly left: number
   readonly height: number
+  readonly width: number
+  readonly long: number
   readonly row: number
+  readonly bar: number
 }
 
-/** The rows in sight and three each way; on a sheet not laid out, which can't tell, all. */
-export const rowsInSight = ({ top, height, row }: Sight): Rows =>
+/** The rows in sight and three each way. */
+export const rowsInSight = ({ top, height, row }: Pick<Seen, 'top' | 'height' | 'row'>): Span =>
   row > 0
     ? {
         from: Math.max(0, Math.floor(top / row) - overscan),
         to: Option.some(Math.ceil((top + height) / row) + overscan)
       }
-    : { from: 0, to: Option.none() }
+    : all
+
+/** The pieces of bars in sight and one each way. */
+export const barsInSight = ({ left, width, bar }: Pick<Seen, 'left' | 'width' | 'bar'>): Span =>
+  bar > 0
+    ? {
+        from: Math.max(0, Math.floor(left / bar / piece) - 1) * piece,
+        to: Option.some((Math.ceil((left + width) / bar / piece) + 1) * piece)
+      }
+    : all
+
+/**
+ * The end of the piece the sight reaches once scrolled across, and no further than the sheet: told again only as it
+ * reaches another, and holding the sheet no longer than it is. At its start, none: the window holds the sheet then.
+ */
+export const reachOf = ({ left, width, long, bar }: Pick<Seen, 'left' | 'width' | 'long' | 'bar'>) =>
+  bar > 0 && left > 0 ? Math.min(Math.ceil((left + width) / bar / piece) * piece, Math.round(long / bar)) : 0
 
 /** A length the sheet's CSS registers, in pixels. */
 const lengthOf = (element: Element, name: string) => parseFloat(getComputedStyle(element).getPropertyValue(name))
 
-/** How high a row and the ruler are, in pixels; a row of none on a sheet not laid out, as a hidden one. */
-const lengthsOf = (scroller: HTMLElement) =>
+/** How high a row and the ruler are, how wide a bar and the heads, in pixels. */
+interface Lengths {
+  readonly row: number
+  readonly bar: number
+  readonly ruler: number
+  readonly heads: number
+}
+
+const noLengths: Lengths = { row: 0, bar: 0, ruler: 0, heads: 0 }
+
+/** The sheet's lengths; none on a sheet not laid out, as a hidden one. */
+const lengthsOf = (scroller: HTMLElement): Lengths =>
   scroller.clientHeight > 0
-    ? { row: lengthOf(scroller, '--row-h'), ruler: lengthOf(scroller, '--ruler-h') }
-    : { row: 0, ruler: 0 }
+    ? {
+        row: lengthOf(scroller, '--row-h'),
+        bar: lengthOf(scroller, '--bar-w'),
+        ruler: lengthOf(scroller, '--ruler-h'),
+        heads: lengthOf(scroller, '--heads-w')
+      }
+    : noLengths
+
+/** Each way the sheet scrolls: down by rows, across by bars. */
+const axes = {
+  down: { scroll: 'scrollTop', unit: 'row' },
+  across: { scroll: 'scrollLeft', unit: 'bar' }
+} as const
+
+type Axis = keyof typeof axes
 
 /**
- * The rows in sight and the place, in tracks, of the sheet in `scroller`, opened `down` tracks down, as it scrolls and
- * resizes. Its pixels are read with the row's height they were scrolled at: with a new one, as the window or the text
- * resizes, it scrolls to keep its place in tracks, and only then, not to stop a scroll under way. A sheet that ends
- * sooner keeps the place it ends at.
+ * What of the sheet in `scroller` is in sight, and its place, opened at `start`, as it scrolls and resizes. Its pixels
+ * are read with the lengths they were scrolled at: with a new row's height or bar's width, as the window or the text
+ * resizes, it scrolls to keep its place in tracks and bars, and only then, not to stop a scroll under way. A sheet that
+ * ends sooner keeps the place it ends at.
  */
-const sightsOf = (scroller: HTMLElement, down: number) =>
-  Stream.callback<{ readonly rows: Rows; readonly down: number }>((queue) => {
+const sightsOf = (scroller: HTMLElement, start: Place) =>
+  Stream.callback<{ readonly sight: Sight; readonly place: Place }>((queue) => {
     // None read yet: the first reading places the sheet.
-    const lengths = MutableRef.make({ row: 0, ruler: 0 })
-    const place = MutableRef.make(down)
+    const lengths = MutableRef.make(noLengths)
+    const place = MutableRef.make(start)
     // Where the place put the sheet, as the browser rounds it: standing there, the place stays as it was, unrounded.
-    const placedAt = MutableRef.make(Number.NaN)
+    const placedAt = MutableRef.make<Place>({ down: Number.NaN, across: Number.NaN })
     const sighted = () => {
-      const { row, ruler } = MutableRef.get(lengths)
-      const top = scroller.scrollTop
+      const now = MutableRef.get(lengths)
+      const placed = MutableRef.get(placedAt)
+      const scrolled = Record.map(axes, ({ scroll }) => scroller[scroll])
       // Not laid out, or not moved, it keeps the place it had; once moved, back there too it is where it stands.
-      const moved = row > 0 && top !== MutableRef.get(placedAt)
-      if (moved) MutableRef.set(placedAt, Number.NaN)
-      const at = moved ? top / row : MutableRef.get(place)
-      MutableRef.set(place, at)
-      Queue.offerUnsafe(queue, { rows: rowsInSight({ top, height: scroller.clientHeight - ruler, row }), down: at })
+      const moved = Record.map(axes, ({ unit }, axis) => now[unit] > 0 && scrolled[axis] !== placed[axis])
+      MutableRef.set(
+        placedAt,
+        Record.map(placed, (at, axis) => (moved[axis] ? Number.NaN : at))
+      )
+      MutableRef.update(place, (was) =>
+        Record.map(was, (at, axis) => (moved[axis] ? scrolled[axis] / now[axes[axis].unit] : at))
+      )
+      const seen: Seen = {
+        top: scrolled.down,
+        left: scrolled.across,
+        height: scroller.clientHeight - now.ruler,
+        width: scroller.clientWidth - now.heads,
+        long: scroller.scrollWidth - now.heads,
+        row: now.row,
+        bar: now.bar
+      }
+      Queue.offerUnsafe(queue, {
+        sight: { rows: rowsInSight(seen), bars: barsInSight(seen), reach: reachOf(seen) },
+        place: MutableRef.get(place)
+      })
     }
-    const placeAt = (top: number) => {
-      scroller.scrollTop = top
-      const placed = scroller.scrollTop
+    const placeAt = (axis: Axis, to: number) => {
+      const { scroll } = axes[axis]
+      scroller[scroll] = to
+      const placed = scroller[scroll]
       // A sheet that ends sooner stops it there: the place is where it ends.
-      MutableRef.set(placedAt, Math.abs(placed - top) < 1 ? placed : Number.NaN)
+      MutableRef.update(placedAt, (at) => ({ ...at, [axis]: Math.abs(placed - to) < 1 ? placed : Number.NaN }))
     }
     const resized = () => {
       const now = lengthsOf(scroller)
       const before = MutableRef.getAndSet(lengths, now)
-      if (now.row > 0 && now.row !== before.row) placeAt(MutableRef.get(place) * now.row)
+      const changed = (axis: Axis) => now[axes[axis].unit] > 0 && now[axes[axis].unit] !== before[axes[axis].unit]
+      Record.keys(axes)
+        .filter(changed)
+        .forEach((axis) => placeAt(axis, MutableRef.get(place)[axis] * now[axes[axis].unit]))
       sighted()
     }
     return Effect.andThen(
@@ -92,7 +180,7 @@ const sightsOf = (scroller: HTMLElement, down: number) =>
           Effect.sync(() => scroller.addEventListener('scroll', sighted, { passive: true })),
           () => Effect.sync(() => scroller.removeEventListener('scroll', sighted))
         ),
-        // The sheet in it grows with the rows' height and their number.
+        // The sheet in it grows with the rows' height and their number, and with its bars.
         Effect.acquireRelease(
           Effect.sync(() => {
             const observer = new ResizeObserver(resized)
@@ -107,28 +195,31 @@ const sightsOf = (scroller: HTMLElement, down: number) =>
     )
   })
 
+/** How long a scroll stands still before its place is told: scrolling moves it many times a second. */
+const scrollStands = '200 millis'
+
 /**
- * The sheet scrolled `down` tracks as it opens; then the rows in sight as they change, and the place as it stands, in
- * tracks: at any size of the page it shows the same.
+ * The sheet at `place` as it opens; then what of it is in sight as that changes, and its place as it stands, in tracks
+ * and bars: at any size of the page it shows the same.
  */
 export const SheetScroll = Mount.makeStream(
   'SheetScroll',
-  // Started as the view is drawn, not once the commands are there: the first frame shows the heads at their place.
-  { args: { down: Schema.Finite }, beforeCommit: true },
-  (scroller: HTMLElement, { down }) =>
+  // Started as the view is drawn, not once the commands are there: the first frame shows the sheet at its place.
+  { args: { place: Place }, beforeCommit: true },
+  (scroller: HTMLElement, { place }) =>
     Stream.unwrap(
-      Effect.map(Stream.share(sightsOf(scroller, down), { capacity: 'unbounded', replay: 1 }), (sights) =>
+      Effect.map(Stream.share(sightsOf(scroller, place), { capacity: 'unbounded', replay: 1 }), (sights) =>
         Stream.merge(
           sights.pipe(
-            Stream.map(({ rows }) => rows),
-            Stream.changesWith(sameRows),
-            Stream.map((rows) => SheetEvent.Sighted({ rows }))
+            Stream.map(({ sight }) => sight),
+            Stream.changesWith(sameSight),
+            Stream.map((sight) => SheetEvent.Sighted({ sight }))
           ),
           sights.pipe(
-            Stream.map(({ down }) => down),
+            Stream.map(({ place }) => place),
             Stream.debounce(scrollStands),
-            Stream.changes,
-            Stream.map((down) => SheetEvent.Stood({ down }))
+            Stream.changesWith(samePlace),
+            Stream.map((place) => SheetEvent.Stood({ place }))
           )
         )
       )

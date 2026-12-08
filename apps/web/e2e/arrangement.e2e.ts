@@ -12,6 +12,29 @@ const topTrack = (page: Page) =>
     return head?.getAttribute('aria-posinset')
   })
 
+/** The number of the bar at the left of the lanes in sight, just right of the heads. */
+const leftBar = (page: Page) =>
+  page.evaluate(() => {
+    const heads = document.querySelector('.heads')?.getBoundingClientRect()
+    const ruler = document.querySelector('.ruler')?.getBoundingClientRect()
+    const bar = document.elementFromPoint((heads?.right ?? 0) + 2, (ruler?.top ?? 0) + 4)?.closest('.ruler__bar')
+    return bar?.textContent
+  })
+
+/** How wide a bar is, in pixels. */
+const barWidth = (page: Page) =>
+  page.evaluate(() =>
+    parseFloat(getComputedStyle(document.querySelector('.arrangement') ?? document.body).getPropertyValue('--bar-w'))
+  )
+
+const scrolledAcross = (page: Page) =>
+  page.locator('.arrangement__scroller').evaluate((scroller) => scroller.scrollLeft)
+
+const scrolledToEnd = (page: Page) =>
+  page
+    .locator('.arrangement__scroller')
+    .evaluate((scroller) => scroller.scrollLeft + scroller.clientWidth >= scroller.scrollWidth - 1)
+
 /** How far down the project opens, in tracks: kept none, at the top. */
 const opensDown = async (page: Page) => (await keptDown(page)) ?? 0
 
@@ -31,8 +54,11 @@ const focusSeen = (page: Page) =>
     return box !== undefined && document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === focused
   })
 
-/** How far down the page keeps the project's Arrangement, in tracks: as Effect's store in IndexedDB holds its view. */
-const keptDown = (page: Page) =>
+/**
+ * How far the page keeps the project's Arrangement scrolled, down in tracks and across in bars: as Effect's store in
+ * IndexedDB holds its view.
+ */
+const kept = (page: Page) =>
   page.evaluate(
     async (key) => {
       const open = Promise.withResolvers<IDBDatabase>()
@@ -45,10 +71,16 @@ const keptDown = (page: Page) =>
       getting.onsuccess = () => read.resolve(getting.result)
       getting.onerror = () => read.reject(getting.error)
       const entry = await read.promise.finally(() => db.close())
-      return entry === undefined ? undefined : JSON.parse(entry.value).scroll.arrangement.down
+      return entry === undefined
+        ? undefined
+        : (JSON.parse(entry.value).scroll.arrangement as { readonly down: number; readonly across: number })
     },
     `layout:${new URL(page.url()).pathname.split('/').at(-1)}`
   )
+
+const keptDown = async (page: Page) => (await kept(page))?.down
+
+const keptAcross = async (page: Page) => (await kept(page))?.across
 
 test('only the heads in sight are drawn, each saying its place among all; the sheet keeps its place in tracks as the page opens again and the window grows', async ({
   page
@@ -139,4 +171,69 @@ test("M mutes a track for everyone, undone and kept; S is the page's own; the fo
   await page.keyboard.press('Shift+Tab')
   await expect(button(page, 10, 'Solo')).toBeFocused()
   await expect.poll(() => focusSeen(page)).toBe(true)
+})
+
+test('the sheet scrolls across to sixteen bars past its last clip, drawing the clips in sight; it keeps its place in bars as the page opens again and the window grows, and stands as the clip at its end goes', async ({
+  page
+}) => {
+  await page.goto('/')
+  await newProject(page)
+  await page.getByRole('button', { name: 'Add a track', exact: true }).click()
+  const arrangement = page.getByRole('region', { name: 'Arrangement', exact: true })
+  const lane = page.locator('.lanes > .lane').first()
+  const clips = page.locator('.clip')
+  const drawnAt = () =>
+    clips.evaluateAll((all) => all.map((clip) => (clip as HTMLElement).style.getPropertyValue('--at')))
+  // A clip at the window's right edge, past those before it; scrolled to the end, room for the next past it.
+  const atEdge = async () => {
+    const last = Number((await drawnAt()).at(-1) ?? -1)
+    const box = await lane.boundingBox()
+    await page.mouse.dblclick((page.viewportSize()?.width ?? 0) - 20, (box?.y ?? 0) + (box?.height ?? 0) / 2)
+    await expect.poll(async () => Number((await drawnAt()).at(-1))).toBeGreaterThan(last)
+    return (await drawnAt()).at(-1)
+  }
+  const toEnd = async () => {
+    await page.mouse.wheel(100_000, 0)
+    await expect.poll(() => scrolledToEnd(page)).toBe(true)
+  }
+  const first = await atEdge()
+  await Array.from({ length: 3 }).reduce<Promise<void>>(
+    (before) =>
+      before.then(async () => {
+        await toEnd()
+        await atEdge()
+      }),
+    Promise.resolve()
+  )
+  // Windows away, the first clip isn't drawn.
+  await toEnd()
+  await expect.poll(drawnAt).not.toContain(first)
+
+  // Seven and a half bars across: the eighth at the left.
+  await page.mouse.wheel(-100_000, 0)
+  await expect.poll(() => leftBar(page)).toBe('01.01.00')
+  await page.mouse.wheel(7.5 * (await barWidth(page)), 0)
+  await expect.poll(() => leftBar(page)).toBe('08.01.00')
+  await expect.poll(() => keptAcross(page)).toBeCloseTo(7.5, 1)
+  await reload(page)
+  await expect.poll(() => leftBar(page)).toBe('08.01.00')
+  // The focus in a head, always in sight, leaves the sheet where it is.
+  await trackName(page, 1).focus()
+  await page.keyboard.press('Tab')
+  await expect(head(page, 1).locator(':focus')).toHaveCount(1)
+  expect(await leftBar(page)).toBe('08.01.00')
+  // Wider, the rem is too: the bars are wider, the same one at the left.
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await expect.poll(() => leftBar(page)).toBe('08.01.00')
+
+  // A clip at the end, scrolled to; gone, the sheet stays under the view.
+  await arrangement.hover()
+  await toEnd()
+  const added = await atEdge()
+  await toEnd()
+  const atEnd = await scrolledAcross(page)
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect.poll(drawnAt).not.toContain(added)
+  expect(await scrolledAcross(page)).toBe(atEnd)
+  expect(await scrolledToEnd(page)).toBe(true)
 })

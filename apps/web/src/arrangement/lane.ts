@@ -3,6 +3,7 @@ import { Option, Schema } from 'effect'
 import { Html } from 'effect/ui/html'
 import { coreFamily } from '../queries/core-shared'
 import { ProjectSession } from '../services/session'
+import { meets, Span } from './sheet'
 
 /** A clip as its lane draws it: from its tick, as long as it plays. */
 const LaneClip = Schema.Struct({ id: storedId, tick: Schema.Int, length: Schema.Int })
@@ -33,16 +34,16 @@ export const TrackLaneShared = coreFamily('TrackLane', Schema.Option(TrackLane),
 })
 
 /** Ticks as the sheet places what is on it: in bars. */
-const inBars = (ticks: number) => String(ticks / barTicks)
+const inBars = (ticks: number) => ticks / barTicks
 
 /**
- * A track's lane on its row: its clips, each from where it starts and as long as it plays, in the track's colour and
- * named by it. A double click on it asks for a clip: the sheet tells where.
+ * A track's lane on its row: its clips in the bars drawn, each from where it starts and as long as it plays, in the
+ * track's colour and named by it. A double click on it asks for a clip: the sheet tells where.
  */
 export const Lane = Html.component({
   name: 'Lane',
-  /** Its row, from 0. */
-  props: Schema.Struct({ track: storedId, row: Schema.Int }),
+  /** Its row, from 0; the bars drawn. */
+  props: Schema.Struct({ track: storedId, row: Schema.Int, bars: Span }),
   model: Schema.Struct({}),
   message: Schema.Never,
   reads: { lane: { owner: TrackLaneShared, select: (_model, { track }) => track } }
@@ -50,7 +51,7 @@ export const Lane = Html.component({
   init: () => ({}),
   update: ($) => $.model,
   view: (h) => {
-    const { track, row } = h.props
+    const { track, row, bars } = h.props
     const lane = h.div.class('lane').attr('data-lane', track)
     return Option.match(h.reads.lane, {
       // A track gone: empty until the sheet drops it.
@@ -63,14 +64,16 @@ export const Lane = Html.component({
             'data-hint': "Double-click for a clip here, a bar long from the bar's start"
           })
           .children(
-            ...clips.map(({ id, tick, length }) =>
-              h.div
-                .key(id)
-                .class('clip')
-                .style({ '--at': inBars(tick), '--length': inBars(length) })
-                .attr('data-hint', `A clip on ${name}`)
-                .children(h.div.class('clip__box').children(h.span.class('clip__name').children(name)))
-            )
+            ...clips
+              .filter(({ tick, length }) => meets(bars, inBars(tick), inBars(tick + length)))
+              .map(({ id, tick, length }) =>
+                h.div
+                  .key(id)
+                  .class('clip')
+                  .style({ '--at': String(inBars(tick)), '--length': String(inBars(length)) })
+                  .attr('data-hint', `A clip on ${name}`)
+                  .children(h.div.class('clip__box').children(h.span.class('clip__name').children(name)))
+              )
           )
     })
   }

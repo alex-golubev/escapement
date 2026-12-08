@@ -1,4 +1,11 @@
-/* Lengths, so the sheet reads them in pixels: what rows are in sight, how far down a track is, what bar a click is in. */
+/* Lengths, so the sheet reads them in pixels: what is in sight, how far down a track is and across a bar, what bar a click
+   is in. */
+@property --heads-w {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0;
+}
+
 @property --bar-w {
   syntax: "<length>";
   inherits: true;
@@ -18,9 +25,9 @@
 }
 
 /*
- * The heads on the left, the ruler along the top, the lanes under it: one sheet, scrolled down under the ruler. The
- * playhead stands across the ruler and the lanes in sight. `--beats`, a bar's, `--bars`, the ruler's, and `--tracks`
- * come from the view.
+ * The heads on the left, the ruler along the top, the lanes under it: one sheet, scrolled down under the ruler and across
+ * under the heads. The playhead stands across the ruler and the lanes in sight. `--beats`, a bar's, `--bars`, the
+ * sheet's, and `--tracks` come from the view.
  */
 .arrangement {
   /* On whole pixels, so the bars' lines stand where the playhead does, and the rows' where the heads end. */
@@ -45,33 +52,35 @@
   position: absolute;
   inset: 0;
   container-type: size;
-  overflow-x: hidden;
-  overflow-y: auto;
+  overflow: auto;
+  /* A swipe past its start stays on the sheet: it doesn't take the page back. */
+  overscroll-behavior-x: contain;
   /* What is scrolled to stands under the ruler, not behind it: a page down, a head the focus reaches as it scrolls. */
   scroll-padding-top: var(--ruler-h);
 }
 
 /*
- * Each part in its place: the playhead stands over the ruler's and the lanes'. What is past its right edge is cut off,
- * not scrolled to: a search on the page doesn't take it sideways with no way back.
+ * Each part in its place: the playhead stands over the ruler's and the lanes'. As wide as its bars, and no narrower than
+ * the window: what sticks to its edges stays in sight to its end.
  */
 .arrangement__sheet {
   display: grid;
   grid-template-areas:
     "corner ruler"
     "heads lanes";
-  grid-template-columns: var(--heads-w) minmax(0, 1fr);
+  grid-template-columns: var(--heads-w) max(calc(var(--bars) * var(--bar-w)), calc(100cqw - var(--heads-w)));
   grid-template-rows: var(--ruler-h) 1fr;
+  width: max-content;
   min-height: 100%;
-  overflow-x: clip;
 }
 
-/* Over the heads: what each line of a head says. */
+/* Over the heads: what each line of a head says. Over all as the sheet scrolls under it. */
 .arrangement__corner {
   grid-area: corner;
   position: sticky;
-  z-index: 1;
+  z-index: 4;
   top: 0;
+  left: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -86,15 +95,17 @@
   position: sticky;
   z-index: 1;
   top: 0;
-  display: flex;
   border-bottom: 1px solid var(--line);
   background: var(--s-sunk);
   overflow: clip;
 }
 
+/* The bar `--bar`, from 0, in its place. */
 .ruler__bar {
-  position: relative;
-  flex: none;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--bar) * var(--bar-w));
   width: var(--bar-w);
   padding-left: 0.5rem;
   border-left: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
@@ -118,10 +129,12 @@
   );
 }
 
-/* A row a track, + Track under the last. */
+/* A row a track, + Track under the last; over the lanes and the playhead as they scroll under it. */
 .heads {
   grid-area: heads;
-  position: relative;
+  position: sticky;
+  z-index: 3;
+  left: 0;
   min-height: calc(var(--tracks) * var(--row-h) + var(--add-h));
   border-right: 1px solid var(--line);
   background: color-mix(in srgb, var(--s-strip) 80%, var(--s-sunk));
@@ -311,7 +324,7 @@
   padding: 0 0.625rem 0 0.4375rem;
 }
 
-/* A line under each track's row, over the bars' lines, every fourth brighter, as far as the ruler numbers them. */
+/* A line under each track's row, over the bars' lines, every fourth brighter. */
 .lanes {
   grid-area: lanes;
   position: relative;
@@ -322,8 +335,8 @@
     repeating-linear-gradient(to right, var(--line-soft) 0 1px, transparent 1px var(--bar-w));
   background-size:
     100% calc(var(--tracks) * var(--row-h)),
-    calc(var(--bars) * var(--bar-w)) 100%,
-    calc(var(--bars) * var(--bar-w)) 100%;
+    100% 100%,
+    100% 100%;
   background-repeat: no-repeat;
 }
 
