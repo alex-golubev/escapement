@@ -6,6 +6,7 @@ import { Html } from 'effect/ui/html'
 import { logged } from '../components/logged'
 import { coreFamily } from '../queries/core-shared'
 import { DomainOps } from '../services/domain-ops'
+import { ProjectView } from '../services/project-view'
 import { ProjectSession } from '../services/session'
 
 /** A track as its head shows it. */
@@ -22,7 +23,9 @@ export const TrackHead = Schema.Struct({
   /** In this page's solo. */
   solo: Schema.Boolean,
   /** Heard now, by the project and this page's solo. */
-  heard: Schema.Boolean
+  heard: Schema.Boolean,
+  /** Chosen on this page: the panel shows it, or a clip's notes on it. */
+  chosen: Schema.Boolean
 })
 export type TrackHead = typeof TrackHead.Type
 
@@ -41,7 +44,8 @@ export const TrackHeadShared = coreFamily('TrackHead', Schema.Option(TrackHead),
       volume: heard('volume', strip.volume),
       mute,
       solo: get(session.isSoloed(track)),
-      heard: get(session.isHeard(track))
+      heard: get(session.isHeard(track)),
+      chosen: get(core(ProjectView).isChosen(track))
     })
   )
 })
@@ -74,7 +78,22 @@ export class ToggleSolo extends Command.Service<ToggleSolo>()('arrangement/Toggl
   )
 }
 
+/** The track chosen on this page, the panel showing it: no one else sees it, and undo doesn't take it back. */
+export class ChooseTrack extends Command.Service<ChooseTrack>()('arrangement/ChooseTrack', {
+  args: { track: storedId }
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      ProjectView,
+      (view) =>
+        ({ track }) =>
+          logged(Effect.sync(() => view.show(track)))
+    )
+  )
+}
+
 export const HeadMessage = UiSchema.TaggedEnum({
+  ClickedName: { track: storedId },
   /** M, to what it doesn't show: a click on what another tab changed just now doesn't take that back. */
   ClickedMute: { track: storedId, mute: Schema.Boolean },
   ClickedSolo: { track: storedId }
@@ -90,6 +109,8 @@ export const placeText = (row: number) => String(row + 1).padStart(2, '0')
 export const mixText = ({ pan, volume }: Pick<TrackHead, 'pan' | 'volume'>) =>
   `${formatShort(panParam, pan)} • ${gainText(volume)}`
 
+const nameHint = ({ name }: TrackHead) => `${name}: click to show it in the panel`
+
 const muteHint = ({ name, mute }: TrackHead) =>
   mute
     ? `${name} is muted for everyone in the project: click to unmute it`
@@ -101,8 +122,8 @@ const soloHint = ({ name, solo }: TrackHead) =>
     : `Solo: hear ${name} alone, or with the other tracks in your solo. Only for you, the others hear the project`
 
 /**
- * A track's head, on its row: its colour down the left; its number and name, M and S; its instrument, and how its
- * strip sends it on, dim while the track isn't heard.
+ * A track's head, on its row: its colour down the left; its number and name, which chooses it, M and S; its
+ * instrument, and how its strip sends it on, dim while the track isn't heard. Chosen, it is lighter.
  */
 export const HeadNoDeps = Html.component({
   name: 'Head',
@@ -114,6 +135,7 @@ export const HeadNoDeps = Html.component({
 }).make({
   init: () => ({}),
   update: {
+    ClickedName: ($, { track }) => $.run(ChooseTrack.make({ track })),
     ClickedMute: ($, { track, mute }) => $.run(SetMute.make({ track, mute })),
     ClickedSolo: ($, { track }) => $.run(ToggleSolo.make({ track }))
   },
@@ -145,19 +167,23 @@ export const HeadNoDeps = Html.component({
           .class('head')
           .attrs(placed)
           .attr('data-unheard', head.heard ? undefined : '')
+          .attr('data-chosen', head.chosen ? '' : undefined)
           .style({ '--row': String(row), '--colour': head.colour })
           .children(
-            h.div
-              .class('head__line')
-              .children(
-                h.span.class('head__name').children(`${placeText(row)} ${head.name}`),
-                h.span
-                  .class('head__buttons')
-                  .children(
-                    toggle('Mute', head.mute, muteHint(head), HeadMessage.ClickedMute({ track, mute: !head.mute })),
-                    toggle('Solo', head.solo, soloHint(head), HeadMessage.ClickedSolo({ track }))
-                  )
-              ),
+            h.div.class('head__line').children(
+              h.button
+                .class('head__name')
+                .attrs({ type: 'button', 'data-hint': nameHint(head) })
+                .attr('aria-current', head.chosen ? 'true' : undefined)
+                .on('click', HeadMessage.ClickedName({ track }))
+                .children(`${placeText(row)} ${head.name}`),
+              h.span
+                .class('head__buttons')
+                .children(
+                  toggle('Mute', head.mute, muteHint(head), HeadMessage.ClickedMute({ track, mute: !head.mute })),
+                  toggle('Solo', head.solo, soloHint(head), HeadMessage.ClickedSolo({ track }))
+                )
+            ),
             h.div
               .class('head__line head__sub')
               .children(
@@ -173,4 +199,6 @@ export const HeadNoDeps = Html.component({
   }
 })
 
-export const Head = HeadNoDeps.pipe(Component.provide(Layer.mergeAll(SetMute.layer, ToggleSolo.layer)))
+export const Head = HeadNoDeps.pipe(
+  Component.provide(Layer.mergeAll(SetMute.layer, ToggleSolo.layer, ChooseTrack.layer))
+)

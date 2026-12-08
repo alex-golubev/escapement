@@ -5,7 +5,7 @@ import { AtomRegistry } from 'effect/reactivity'
 import { BrowserHost } from 'effect/ui/html'
 import { Panel } from '../../src/panel/panel'
 import { ProjectView } from '../../src/services/project-view'
-import { viewCore, withCore } from '../core'
+import { sessionCore, withCore } from '../core'
 import { container, until } from '../frames'
 import { listening } from '../listening'
 
@@ -25,7 +25,7 @@ const found = <E>(element: E | null) => Option.getOrThrow(Option.fromNullishOr(e
  * where the view's share puts it, as a page lays it out.
  */
 const mounted = Effect.gen(function* () {
-  const core = yield* viewCore
+  const core = yield* sessionCore()
   const registry = Context.get(core, AtomRegistry.AtomRegistry)
   const view = Context.get(core, ProjectView)
   const listeners = yield* listening

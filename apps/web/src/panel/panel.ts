@@ -6,12 +6,29 @@ import { Icon } from '../components/icons'
 import { logged } from '../components/logged'
 import { coreShared } from '../queries/core-shared'
 import { ProjectView } from '../services/project-view'
+import { ProjectSession } from '../services/session'
 import { firstView, PanelHeight } from '../services/view-store'
 import { BorderEvent, BorderInput, keyed, placed } from './border'
 import './panel.css'
 
 /** How high the view has the panel, from the page's first drawing on. */
 export const PanelShared = coreShared('PanelHeight', PanelHeight, (core, get) => get(core(ProjectView).panel))
+
+/** What the panel shows: a track, or a clip's notes; named by the track, the one whose clip it is. */
+export const PanelShows = Schema.Struct({ name: Schema.String, what: Schema.Literals(['Track', 'Notes']) })
+export type PanelShows = typeof PanelShows.Type
+
+/** What the panel shows; none while nothing is. */
+export const ShowsShared = coreShared('PanelShows', Schema.Option(PanelShows), (core, get) => {
+  const view = core(ProjectView)
+  return Option.all({
+    name: Option.map(
+      Option.flatMap(get(view.track), (track) => get(core(ProjectSession).project.track(track))),
+      ({ name }) => name
+    ),
+    what: Option.map(get(view.below), ({ _tag }) => _tag)
+  })
+})
 
 export const PanelMessage = UiSchema.TaggedEnum({
   Bordered: { event: BorderEvent },
@@ -68,18 +85,25 @@ const placing = ({ placements }: PanelModel, panel: PanelHeight) => {
   }
 }
 
+/** What opens under the panel's line, for what it shows. */
+const opensHere = (shows: Option.Option<PanelShows>) =>
+  Option.match(shows, {
+    onNone: () => "A track's devices and a clip's notes open here",
+    onSome: ({ name, what }) => (what === 'Track' ? `${name}'s devices open here` : "The clip's notes open here")
+  })
+
 const borderHint = `Drag to make the panel higher or lower, past its least to fold it; double-click for ${firstView.panel.share}% again`
 
 /**
- * Under the middle: a line saying what the panel shows, nothing yet, with an arrow folding it to the line. Its top
- * border is dragged or moved by the arrow keys; held, the panel follows it, and the view keeps it once let go. While
- * the pointer holds it, the keys, a double click and the arrow wait.
+ * Under the middle: a line naming what the panel shows, folded too, with an arrow folding it to the line. Its top border
+ * is dragged or moved by the arrow keys; held, the panel follows it, and the view keeps it once let go. While the
+ * pointer holds it, the keys, a double click and the arrow wait.
  */
 export const PanelNoDeps = Html.component({
   name: 'Panel',
   model: PanelModel,
   message: PanelMessage,
-  reads: { panel: PanelShared }
+  reads: { panel: PanelShared, shows: ShowsShared }
 }).make({
   init: () => ({ draft: Option.none(), placements: 0 }),
   update: {
@@ -124,9 +148,13 @@ export const PanelNoDeps = Html.component({
   },
   view: (h, model) => {
     const { share, folded } = shown(model.draft, h.reads.panel)
+    const shows = h.reads.shows
     return h.section
       .class('panel')
-      .attrs({ 'aria-label': 'Nothing chosen', 'data-folded': String(folded) })
+      .attrs({
+        'aria-label': Option.match(shows, { onNone: () => 'Nothing chosen', onSome: ({ name }) => name }),
+        'data-folded': String(folded)
+      })
       .style({ '--share': String(share) })
       .children(
         h.div
@@ -143,7 +171,14 @@ export const PanelNoDeps = Html.component({
           })
           .onMount(BorderInput().pipe(Mount.map((event) => PanelMessage.Bordered({ event })))),
         h.div.class('panel__line').children(
-          h.span.class('panel__what').children('Nothing chosen'),
+          ...Option.match(shows, {
+            onNone: () => [h.span.class('panel__what').children('Nothing chosen')],
+            onSome: ({ name, what }) => [
+              h.span.class('panel__name').children(name),
+              h.span.class('panel__sep').attr('aria-hidden', 'true').children('|'),
+              h.span.class('panel__what').children(what === 'Track' ? 'Devices' : 'Notes')
+            ]
+          }),
           h.button
             .class('btn btn--icon panel__fold')
             .attrs({
@@ -159,7 +194,7 @@ export const PanelNoDeps = Html.component({
             .on('click', PanelMessage.ClickedFold())
             .children(Icon(h, ChevronDown))
         ),
-        folded ? null : h.p.class('panel__none').children("A track's devices and a clip's notes open here")
+        folded ? null : h.p.class('panel__none').children(opensHere(shows))
       )
   }
 })

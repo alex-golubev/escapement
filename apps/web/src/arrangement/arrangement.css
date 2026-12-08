@@ -136,6 +136,15 @@
   border-left: 0.125rem solid var(--colour, transparent);
 }
 
+.head:hover {
+  background: var(--s-strip);
+}
+
+/* Chosen: lighter, with no colour. */
+.head[data-chosen] {
+  background: var(--s-hover);
+}
+
 .head__line {
   display: flex;
   align-items: center;
@@ -152,11 +161,20 @@
   text-overflow: ellipsis;
 }
 
+/* A button that chooses the track, drawn as its name. */
 .head__name {
+  padding: 0;
+  border: none;
+  background: none;
   color: var(--t-hi);
-  font-size: 0.75rem;
-  font-weight: 500;
-  line-height: 1.25rem;
+  font: 500 0.75rem / 1.25rem var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+
+.head__name:focus-visible {
+  outline: 0.125rem solid var(--focus);
+  outline-offset: 0.125rem;
 }
 
 .head__sub {

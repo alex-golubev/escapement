@@ -18,7 +18,10 @@ export interface ProjectView {
   /** The clip whose notes the panel shows. */
   readonly clip: Atom.Atom<Option.Option<Id>>
   readonly turnTo: (centre: Centre) => void
-  /** The track shown in the panel, unfolded: as a click on its name does, and + for the track it adds. */
+  /**
+   * The track shown in the panel, as a click on its name does, and + for the track it adds: folded, the panel's line
+   * names it, and stays folded.
+   */
   readonly show: (track: Id) => void
   /** The clip's notes shown in the panel, unfolded: as a double click on it does. */
   readonly open: (clip: Id) => void
@@ -97,8 +100,6 @@ export const projectViewOf = Effect.fnUntraced(function* (store: ViewStore, proj
   ).pipe(Atom.keepAlive)
   const placing = (place: (panel: PanelHeight) => PanelHeight) =>
     registry.update(state, (view) => ({ ...view, panel: place(view.panel) }))
-  const showing = (shown: Shown) =>
-    registry.update(state, (view) => ({ ...view, below: Option.some(shown), panel: { ...view.panel, folded: false } }))
   const view: ProjectView = {
     centre: byContent((get) => get(state).centre).pipe(Atom.keepAlive),
     below,
@@ -107,8 +108,14 @@ export const projectViewOf = Effect.fnUntraced(function* (store: ViewStore, proj
     hasNotesBelow: Atom.family((id: Id) => byContent((get) => Option.contains(get(clipTrack), id))),
     clip,
     turnTo: (centre) => registry.update(state, (view) => ({ ...view, centre })),
-    show: (id) => showing({ _tag: 'Track', track: id }),
-    open: (id) => showing({ _tag: 'Notes', clip: id }),
+    show: (id) =>
+      registry.update(state, (view) => ({ ...view, below: Option.some(Shown.cases.Track.make({ track: id })) })),
+    open: (id) =>
+      registry.update(state, (view) => ({
+        ...view,
+        below: Option.some(Shown.cases.Notes.make({ clip: id })),
+        panel: { ...view.panel, folded: false }
+      })),
     panel: byContent((get) => get(state).panel).pipe(Atom.keepAlive),
     resized: (share, folded) => placing((panel) => (folded ? { ...panel, folded } : { share, folded })),
     arrangementScroll,

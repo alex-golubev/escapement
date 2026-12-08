@@ -1,12 +1,4 @@
-import {
-  createProject,
-  followProject,
-  Id,
-  newWriter,
-  type ProjectAtoms,
-  setTempo,
-  type Writer
-} from '@escapement/model'
+import { createProject, Id, newWriter, type ProjectAtoms, setTempo, type Writer } from '@escapement/model'
 import { type Context, Effect, Layer } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { AtomRegistry } from 'effect/reactivity'
@@ -65,15 +57,3 @@ export const sessionCore = (made: (doc: Y.Doc, by: Writer) => void = () => {}) =
 
 /** The core the tempo's field reads and turns, the project at `bpm`. */
 export const tempoCore = (bpm: number) => sessionCore((doc, by) => setTempo(doc, by, bpm))
-
-/** The core the panel reads: a new project's view, its store in memory. */
-export const viewCore = Effect.suspend(() => {
-  const doc = new Y.Doc()
-  createProject(doc, newWriter('test'))
-  return Layer.build(
-    coreInRegistry<ProjectView>().pipe(
-      Layer.provideMerge(Layer.effect(ProjectView, Effect.flatMap(followProject(doc), memoryView))),
-      Layer.provideMerge(AtomRegistry.layer)
-    )
-  )
-})

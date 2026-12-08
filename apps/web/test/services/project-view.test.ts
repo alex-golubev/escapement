@@ -149,25 +149,26 @@ it.effect('a change to what is already shown writes nothing', () =>
   }).pipe(inRegistry)
 )
 
-it.effect('the panel folds keeping the share it had, and unfolds to the share given; a choice unfolds it', () =>
-  Effect.gen(function* () {
-    const { doc, lead, clip } = twoTracks()
-    const { view } = yield* viewIn(yield* memory, doc)
-    const registry = yield* AtomRegistry.AtomRegistry
-    const panel = () => registry.get(view.panel)
-    expect(panel()).toEqual({ share: 44, folded: false })
-    view.resized(62.5, false)
-    view.resized(4, true)
-    expect(panel()).toEqual({ share: 62.5, folded: true })
-    view.resized(62.5, false)
-    expect(panel()).toEqual({ share: 62.5, folded: false })
-    view.resized(4, true)
-    view.show(lead)
-    expect(panel()).toEqual({ share: 62.5, folded: false })
-    view.resized(62.5, true)
-    view.open(clip)
-    expect(panel()).toEqual({ share: 62.5, folded: false })
-  }).pipe(inRegistry)
+it.effect(
+  "the panel folds keeping the share it had, and unfolds to the share given; a track chosen leaves it folded, a clip's notes unfold it",
+  () =>
+    Effect.gen(function* () {
+      const { doc, lead, clip } = twoTracks()
+      const { view } = yield* viewIn(yield* memory, doc)
+      const registry = yield* AtomRegistry.AtomRegistry
+      const panel = () => registry.get(view.panel)
+      expect(panel()).toEqual({ share: 44, folded: false })
+      view.resized(62.5, false)
+      view.resized(4, true)
+      expect(panel()).toEqual({ share: 62.5, folded: true })
+      view.resized(62.5, false)
+      expect(panel()).toEqual({ share: 62.5, folded: false })
+      view.resized(4, true)
+      view.show(lead)
+      expect(panel()).toEqual({ share: 62.5, folded: true })
+      view.open(clip)
+      expect(panel()).toEqual({ share: 62.5, folded: false })
+    }).pipe(inRegistry)
 )
 
 it.live('the scroll is written once it stands, the rest at once; opened again, the height and scroll are as left', () =>

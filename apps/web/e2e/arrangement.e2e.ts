@@ -20,6 +20,9 @@ const head = (page: Page, place: number) => page.locator(`ol[aria-label="Tracks"
 
 const button = (page: Page, place: number, name: 'Mute' | 'Solo') => head(page, place).getByRole('button', { name })
 
+/** The name of the track at `place`, a button choosing it: first in its head. */
+const trackName = (page: Page, place: number) => head(page, place).locator('.head__name')
+
 /** Whether the element with the focus is seen at its middle: not under the ruler. */
 const focusSeen = (page: Page) =>
   page.evaluate(() => {
@@ -132,7 +135,7 @@ test("M mutes a track for everyone, undone and kept; S is the page's own; the fo
   await page.mouse.wheel(0, -10_000)
   await page.mouse.wheel(0, 640)
   await expect.poll(() => topTrack(page)).toBe('11')
-  await button(page, 11, 'Mute').focus()
+  await trackName(page, 11).focus()
   await page.keyboard.press('Shift+Tab')
   await expect(button(page, 10, 'Solo')).toBeFocused()
   await expect.poll(() => focusSeen(page)).toBe(true)

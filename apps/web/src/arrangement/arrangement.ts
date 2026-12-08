@@ -53,10 +53,15 @@ export class ScrollDown extends Command.Service<ScrollDown>()('arrangement/Scrol
   )
 }
 
-/** A track after the others, playing a synth: a step of undo. */
+/** A track after the others, playing a synth, chosen: a step of undo, as the choice isn't. */
 export class AddTrack extends Command.Service<AddTrack>()('arrangement/AddTrack') {
   static readonly layer = this.toLayer(
-    Effect.map(DomainOps, (ops) => () => logged(Effect.asVoid(Effect.sync(() => ops.addTrack()))))
+    Effect.map(
+      Effect.all([DomainOps, ProjectView]),
+      ([ops, view]) =>
+        () =>
+          logged(Effect.asVoid(Effect.sync(() => Option.map(ops.addTrack(), view.show))))
+    )
   )
 }
 
@@ -129,7 +134,7 @@ export const ArrangementNoDeps = Html.component({
                     .attrs({
                       type: 'button',
                       'aria-label': 'Add a track',
-                      'data-hint': 'Add a track playing a synth, after the last'
+                      'data-hint': 'Add a track playing a synth, after the last, and show it in the panel'
                     })
                     .on('click', ArrangementMessage.ClickedAddTrack())
                     .children(Icon(h, Plus), 'Track')

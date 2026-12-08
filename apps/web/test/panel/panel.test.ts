@@ -3,7 +3,7 @@ import { Effect, Option } from 'effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 import { BorderEvent, BorderInput, keyed, placed } from '../../src/panel/border'
-import { PanelMessage, PanelNoDeps, PanelShared, PlacePanel } from '../../src/panel/panel'
+import { PanelMessage, PanelNoDeps, PanelShared, type PanelShows, PlacePanel, ShowsShared } from '../../src/panel/panel'
 
 const region = HtmlLocator.role('region', { name: 'Nothing chosen' })
 const border = HtmlLocator.role('separator', { name: "Panel's height" })
@@ -212,6 +212,7 @@ describe('Panel', () => {
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(PanelNoDeps, {})
         s.shared(PanelShared, height(62.5))
+          .shared(ShowsShared, Option.none())
           .expectMount(BorderInput())
           .expect(region)
           .toHaveAttribute('data-folded', 'false')
@@ -247,6 +248,7 @@ describe('Panel', () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(PanelNoDeps, {})
       s.shared(PanelShared, height(62.5, true))
+        .shared(ShowsShared, Option.none())
         .expectMount(BorderInput())
         .expect(region)
         .toHaveAttribute('data-folded', 'true')
@@ -266,10 +268,28 @@ describe('Panel', () => {
     })
   )
 
+  it.effect('named by the track it shows, and what of it; folded, its line names it so', () =>
+    Effect.gen(function* () {
+      /** The panel, as it shows `shows`, `folded` or not, says `text`, named by the track. */
+      const says = (shows: PanelShows, folded: boolean, text: string) =>
+        Effect.map(HtmlScene.make(PanelNoDeps, {}), (s) => {
+          s.shared(PanelShared, height(62.5, folded))
+            .shared(ShowsShared, Option.some(shows))
+            .expectMount(BorderInput())
+            .expect(HtmlLocator.role('region', { name: shows.name }))
+            .toHaveText(text)
+        })
+      yield* says({ name: 'Bass', what: 'Track' }, false, "Bass|DevicesBass's devices open here")
+      yield* says({ name: 'Bass', what: 'Notes' }, false, "Bass|NotesThe clip's notes open here")
+      yield* says({ name: 'Bass', what: 'Track' }, true, 'Bass|Devices')
+    })
+  )
+
   it.effect("the border's input reaches the panel", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(PanelNoDeps, {})
       s.shared(PanelShared, height(44))
+        .shared(ShowsShared, Option.none())
         .mounted(BorderInput, BorderEvent.Keyed({ key: 'ArrowDown', least }))
         .expectExact(place(1, 39))
         .resolve(PlacePanel, done(1))
