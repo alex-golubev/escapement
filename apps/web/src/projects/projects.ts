@@ -7,8 +7,8 @@ import { AlertDialog, Menu } from 'effect/ui/kit'
 import { Ellipsis, Plus } from 'lucide'
 import { Box, BoxAlarm, Stage } from '../components/box'
 import { Icon } from '../components/icons'
-import { CheckWindowFocus, NameField } from '../components/name-field'
-import { askedAt, MenuAt, openAt } from '../components/popup-menu'
+import { CheckWindowFocus, isRenameKey, NameField } from '../components/name-field'
+import { askedAt, MenuAt, MenuKey, openAt } from '../components/popup-menu'
 import { ListProjects } from '../queries/list-projects'
 import { projectHref } from '../services/address'
 import { type ListedProject, listedBy, listNew, ProjectLists } from '../services/project-list'
@@ -204,8 +204,8 @@ const rowItems = [
 /** F2 renames the row's project, from its name or its ⋯. */
 const renameKey =
   ({ id, name }: ListedProject) =>
-  ({ key }: { readonly key: string }) =>
-    key === 'F2' ? ProjectsMessage.RequestedRename({ id, name }) : undefined
+  (press: Html.KeyPayload) =>
+    isRenameKey(press) ? ProjectsMessage.RequestedRename({ id, name }) : undefined
 
 const openedAt = (opened: DateTime.Utc) =>
   DateTime.formatLocal(opened, { locale: 'en', dateStyle: 'medium', timeStyle: 'short' })
@@ -214,6 +214,9 @@ const openedAt = (opened: DateTime.Utc) =>
 const Row = ProjectsDef.fragment((h, project: ListedProject, model: ProjectsModel) => {
   const { id, name } = project
   const opened = h.span.class('project-row__opened num').children(openedAt(project.opened))
+  const renaming = Option.filter(model.renaming, (renaming) => renaming.id === id)
+  // The row's own tab stops are its name and ⋯: it takes focus only from a click.
+  const line = h.div.class('project-row__line').attr('tabindex', '-1')
   return Menu(h, {
     key: id,
     props: {
@@ -240,47 +243,42 @@ const Row = ProjectsDef.fragment((h, project: ListedProject, model: ProjectsMode
     },
     view: (menu) =>
       h.li.class('project-row').children(
-        // The row's own tab stops are its name and ⋯: it takes focus only from a click.
-        menu
-          .contextTrigger(h.div.class('project-row__line').attr('tabindex', '-1'))
-          .on('keydown', renameKey(project))
-          .children(
-            Option.match(
-              Option.filter(model.renaming, (renaming) => renaming.id === id),
-              {
-                onNone: () =>
-                  h.a
-                    .ref(RowLink.at(id))
-                    .class('project-row__open')
-                    .attr('href', projectHref(id))
-                    .children(h.span.class('project-row__name').children(name), opened),
-                onSome: ({ draft }) =>
-                  h.form
-                    .class('project-row__open')
-                    .on('submit', ProjectsMessage.SubmittedNameForm())
-                    .children(
-                      NameField(h, draft, {
-                        typed: (draft) => ProjectsMessage.UpdatedNameField({ draft }),
-                        escaped: ProjectsMessage.PressedEscapeInNameField(),
-                        left: ProjectsMessage.BlurredNameField()
-                      })
-                        .ref(RowField)
-                        .class('project-row__field')
-                        .attr('aria-label', 'Name'),
-                      opened
-                    )
-              }
-            ),
-            menu
-              .trigger({
-                element: h.button
-                  .id(`more-${id}`)
-                  .class('btn btn--icon project-row__more')
-                  .attr('aria-label', 'More')
-                  .on('keydown', renameKey(project))
-              })
-              .children(Icon(h, Ellipsis))
-          ),
+        // While its name is typed over, a right click or a long press gives the field the browser's own menu, to cut
+        // and paste.
+        (Option.isSome(renaming) ? line : menu.contextTrigger(line)).on('keydown', renameKey(project)).children(
+          Option.match(renaming, {
+            onNone: () =>
+              h.a
+                .ref(RowLink.at(id))
+                .class('project-row__open')
+                .attr('href', projectHref(id))
+                .children(h.span.class('project-row__name').children(name), opened),
+            onSome: ({ draft }) =>
+              h.form
+                .class('project-row__open')
+                .on('submit', ProjectsMessage.SubmittedNameForm())
+                .children(
+                  NameField(h, draft, {
+                    typed: (draft) => ProjectsMessage.UpdatedNameField({ draft }),
+                    escaped: ProjectsMessage.PressedEscapeInNameField(),
+                    left: ProjectsMessage.BlurredNameField()
+                  })
+                    .ref(RowField)
+                    .class('project-row__field')
+                    .attr('aria-label', 'Name'),
+                  opened
+                )
+          }),
+          menu
+            .trigger({
+              element: h.button
+                .id(`more-${id}`)
+                .class('btn btn--icon project-row__more')
+                .attr('aria-label', 'More')
+                .on('keydown', renameKey(project))
+            })
+            .children(Icon(h, Ellipsis))
+        ),
         menu.positioner(h.div.class('popup-menu-place')).children(
           menu.popup(h.div.class('popup-menu')).children(
             h.div.class('popup-menu__title').children(name),
@@ -293,8 +291,8 @@ const Row = ProjectsDef.fragment((h, project: ListedProject, model: ProjectsMode
               })
               .children('Open in new tab'),
             menu
-              .item({ element: h.div.class('popup-menu__item'), value: 'rename' })
-              .children('Rename', h.span.class('popup-menu__key').children('F2')),
+              .item({ element: h.div.class('popup-menu__item').attr('aria-keyshortcuts', 'F2'), value: 'rename' })
+              .children('Rename', MenuKey(h, 'F2')),
             menu.separator(h.div.class('popup-menu__line')),
             menu.item({ element: h.div.class('popup-menu__item'), value: 'delete' }).children('Delete…')
           )

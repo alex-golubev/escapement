@@ -10,6 +10,10 @@ export const CheckWindowFocus = Command.make('components/CheckWindowFocus', {}, 
   Effect.sync(() => document.hasFocus())
 )
 
+/** F2 alone, as the key that starts typing a name over; not while an input method composes. */
+export const isRenameKey = ({ key, shift, ctrl, alt, meta, composing }: Html.KeyPayload) =>
+  key === 'F2' && !shift && !ctrl && !alt && !meta && !composing
+
 /** What a name field tells, as its component's messages. */
 interface Tells<M> {
   readonly typed: (draft: string) => M
@@ -29,6 +33,4 @@ export const NameField = <M>(h: Html.H<M>, draft: string, { typed, escaped, left
     .on('keydown', ({ key, composing }) => (key === 'Escape' && !composing ? escaped : undefined), {
       preventDefault: true
     })
-    // The browser's own menu, to cut and paste: a menu around would take the focus and keep the name.
-    .on('contextmenu', () => undefined)
     .on('blur', left)
