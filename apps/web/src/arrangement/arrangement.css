@@ -43,7 +43,10 @@
   scroll-padding-top: var(--ruler-h);
 }
 
-/* Each part in its place: the playhead stands over the ruler's and the lanes'. */
+/*
+ * Each part in its place: the playhead stands over the ruler's and the lanes'. What is past its right edge is cut off,
+ * not scrolled to: a search on the page doesn't take it sideways with no way back.
+ */
 .arrangement__sheet {
   display: grid;
   grid-template-areas:
@@ -52,6 +55,7 @@
   grid-template-columns: var(--heads-w) minmax(0, 1fr);
   grid-template-rows: var(--ruler-h) 1fr;
   min-height: 100%;
+  overflow-x: clip;
 }
 
 /* Over the heads: what each line of a head says. */
@@ -77,7 +81,7 @@
   display: flex;
   border-bottom: 1px solid var(--line);
   background: var(--s-sunk);
-  overflow: hidden;
+  overflow: clip;
 }
 
 .ruler__bar {
