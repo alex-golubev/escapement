@@ -121,23 +121,30 @@
   list-style: none;
 }
 
-/* On its row: its colour down the left; its number and name, M and S; its instrument, pan and volume. */
+/* On its row: its colour down the left; its number and name, ⋯, M and S; its instrument, pan and volume. */
 .head {
   position: absolute;
   top: calc(var(--row) * var(--row-h));
   right: 0;
   left: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
   height: var(--row-h);
-  padding: 0.5rem 0.75rem;
   border-bottom: 1px solid var(--line);
   border-left: 0.125rem solid var(--colour, transparent);
 }
 
-.head:hover {
+.head:hover,
+.head:has([data-popup-open]) {
   background: var(--s-strip);
+}
+
+/* What a right click opens the menu on: the focus comes here only from a click, and marks nothing. */
+.head__body {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
+  padding: 0.5rem 0.75rem;
+  outline: none;
 }
 
 /* Chosen: lighter, with no colour. */
@@ -177,6 +184,39 @@
   outline-offset: 0.125rem;
 }
 
+/* Typed over: the number stays, the name's letters close to where they were. */
+.head__form {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  margin: 0;
+}
+
+.head__place {
+  flex: none;
+  color: var(--t-hi);
+  font: 500 0.75rem / 1.25rem var(--font);
+}
+
+.head__rename {
+  flex: 1;
+  min-width: 0;
+  margin: -0.0625rem -0.3125rem -0.0625rem -0.25rem;
+  padding: 0 0.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--s-sunk);
+  color: var(--t-hi);
+  font: 500 0.75rem / 1.25rem var(--font);
+  outline: none;
+}
+
+.head__rename:focus-visible {
+  border-color: var(--focus);
+}
+
 .head__sub {
   color: var(--t-lo);
   font-size: 0.625rem;
@@ -200,6 +240,7 @@
 .head__buttons {
   display: flex;
   flex: none;
+  align-items: center;
   gap: var(--u);
 }
 
@@ -226,6 +267,20 @@
 
 .head__btn[aria-pressed="true"] {
   font-weight: 700;
+}
+
+/* ⋯, quieter than M and S: no frame. */
+.head__more {
+  display: grid;
+  place-items: center;
+  padding: 0.125rem 0.25rem;
+  border-color: transparent;
+  background: none;
+}
+
+.head__more svg {
+  width: 0.75rem;
+  height: 0.9375rem;
 }
 
 .heads__add {
