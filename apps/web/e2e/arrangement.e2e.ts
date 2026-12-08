@@ -237,3 +237,52 @@ test('the sheet scrolls across to sixteen bars past its last clip, drawing the c
   expect(await scrolledAcross(page)).toBe(atEnd)
   expect(await scrolledToEnd(page)).toBe(true)
 })
+
+test('a click chooses a clip, and a new one is chosen; Delete erases the chosen clip at once, not while a name is typed, and undo brings it back chosen', async ({
+  page
+}) => {
+  await page.goto('/')
+  await newProject(page)
+  await page.getByRole('button', { name: 'Add a track', exact: true }).click()
+  const lane = page.locator('.lanes > .lane').first()
+  const clips = page.locator('.clip')
+  const chosenAt = () =>
+    page
+      .locator('.clip[data-chosen]')
+      .evaluateAll((all) => all.map((clip) => (clip as HTMLElement).style.getPropertyValue('--at')))
+  const box = await lane.boundingBox()
+  const bar = await barWidth(page)
+  const y = (box?.y ?? 0) + (box?.height ?? 0) / 2
+  /** The middle of the bar `at`, from 0, on the first lane. */
+  const inBar = (at: number) => (box?.x ?? 0) + (at + 0.5) * bar
+
+  await page.mouse.dblclick(inBar(0), y)
+  await expect.poll(chosenAt).toEqual(['0'])
+  await page.mouse.dblclick(inBar(2), y)
+  await expect.poll(chosenAt).toEqual(['2'])
+  await page.mouse.click(inBar(0), y)
+  await page.keyboard.press('Delete')
+  await expect(clips).toHaveCount(1)
+  await expect.poll(chosenAt).toEqual([])
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect(clips).toHaveCount(2)
+  await expect.poll(chosenAt).toEqual(['0'])
+
+  // While a name is typed, Delete is the field's. What a key erases is drawn by the time what comes after it is.
+  await trackName(page, 1).dblclick()
+  const field = page.getByRole('textbox')
+  await expect(field).toBeFocused()
+  await page.keyboard.press('Delete')
+  await expect(field).toHaveValue('')
+  await page.keyboard.press('Escape')
+  // An empty place chooses none: nothing to erase.
+  await page.mouse.click(inBar(5), y)
+  await expect.poll(chosenAt).toEqual([])
+  await expect(clips).toHaveCount(2)
+  await page.keyboard.press('Backspace')
+  await page.mouse.click(inBar(2), y)
+  await expect.poll(chosenAt).toEqual(['2'])
+  await expect(clips).toHaveCount(2)
+  await page.keyboard.press('Backspace')
+  await expect(clips).toHaveCount(1)
+})

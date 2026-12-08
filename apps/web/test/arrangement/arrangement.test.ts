@@ -25,8 +25,10 @@ import {
   Arrangement,
   ArrangementMessage,
   ArrangementNoDeps,
+  ChosenClipShared,
   DrawPlayhead,
   EndShared,
+  EraseClip,
   roomBars,
   ScrolledToShared,
   ScrollTo,
@@ -113,6 +115,23 @@ const drawn = (core: Core) =>
           hint: clip.getAttribute('data-hint')
         }))
       }))
+    /** Where each chosen clip starts, in bars. */
+    const chosenAt = () =>
+      Array.from(element.querySelectorAll<HTMLElement>('.clip[data-chosen]'), (clip) =>
+        clip.style.getPropertyValue('--at')
+      )
+    const pointerDown = (target: Element | null | undefined) =>
+      target?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+    /** A press on the clip on row `row` starting at `at` bars, or on an empty place of the lane. */
+    const pressClip = (row: number, at: string) =>
+      pointerDown(
+        Array.from(laneAt(row)?.querySelectorAll<HTMLElement>('.clip') ?? []).find(
+          (clip) => clip.style.getPropertyValue('--at') === at
+        )
+      )
+    const pressLane = (row: number) => pointerDown(laneAt(row))
+    const key = (key: string) =>
+      element.ownerDocument.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
     /** What has the focus, by its text. */
     const focused = () => element.ownerDocument.activeElement?.textContent
     /** The track whose head the Arrangement was told last has the focus. */
@@ -148,7 +167,11 @@ const drawn = (core: Core) =>
       focused,
       held,
       laneAt,
-      lanes
+      lanes,
+      chosenAt,
+      pressClip,
+      pressLane,
+      key
     }
   })
 
@@ -166,6 +189,9 @@ const panelOf = (core: Core) =>
 
 /** The IDs of the tracks in the document. */
 const tracksIn = (doc: Y.Doc) => Array.from(doc.getMap('tracks').keys(), (key) => Id(key))
+
+/** What a clip on `track` says of itself. */
+const clipHint = (track: string) => `A clip on ${track}: a click chooses it, Delete erases it`
 
 describe('the Arrangement', () => {
   it.live("shows what a head's lines say, and the bars numbered along the ruler, their beats marked", () =>
@@ -247,7 +273,7 @@ describe('the Arrangement', () => {
         })
         const { lanes, press, trackAt } = yield* drawn(core)
         yield* until(() => lanes().length === 2)
-        const clip = (name: string, at: string, length: string) => ({ name, at, length, hint: `A clip on ${name}` })
+        const clip = (name: string, at: string, length: string) => ({ name, at, length, hint: clipHint(name) })
         expect(lanes()).toEqual([
           {
             row: '0',
@@ -262,26 +288,76 @@ describe('the Arrangement', () => {
         expect(lanes()[1].heard).toBe(true)
         Context.get(core, DomainOps).renameTrack(trackAt(0), 'Bass line')
         yield* until(() => lanes()[0].clips[0].name === 'Bass line')
-        expect(lanes()[0].clips.map(({ hint }) => hint)).toEqual(['A clip on Bass line', 'A clip on Bass line'])
+        expect(lanes()[0].clips.map(({ hint }) => hint)).toEqual([clipHint('Bass line'), clipHint('Bass line')])
       }).pipe(Effect.scoped)
   )
 
   it.live(
-    "a double click on an empty place of a lane adds a clip there, a bar long from the bar's start: a step of undo",
+    "a double click on an empty place of a lane adds a clip there, a bar long from the bar's start, chosen: a step of undo",
     () =>
       Effect.gen(function* () {
         const core = yield* sessionCore((doc, by) => {
-          renameTrack(doc, by, Option.getOrThrow(addTrack(doc, by)), 'Bass')
+          const bass = Option.getOrThrow(addTrack(doc, by))
+          renameTrack(doc, by, bass, 'Bass')
+          addClip(doc, by, { track: bass, tick: Tick(0) })
         })
-        const { lanes, laneAt } = yield* drawn(core)
+        const { lanes, laneAt, chosenAt, pressClip } = yield* drawn(core)
         yield* until(() => lanes().length === 1)
+        pressClip(0, '0')
+        yield* until(() => chosenAt().length === 1)
         // Nothing is laid out here: the lane stands at the window's left, its bars as wide as given.
         laneAt(0)?.style.setProperty('--bar-w', '64px')
         laneAt(0)?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 3 * 64 + 50 }))
-        yield* until(() => lanes()[0].clips.length === 1)
-        expect(lanes()[0].clips).toEqual([{ name: 'Bass', at: '3', length: '1', hint: 'A clip on Bass' }])
+        yield* until(() => lanes()[0].clips.length === 2)
+        expect(lanes()[0].clips[1]).toEqual({ name: 'Bass', at: '3', length: '1', hint: clipHint('Bass') })
+        yield* until(() => chosenAt()[0] === '3')
+        expect(chosenAt()).toEqual(['3'])
         expect(Context.get(core, DomainOps).undo()).toBe(true)
-        yield* until(() => lanes()[0].clips.length === 0)
+        yield* until(() => lanes()[0].clips.length === 1)
+        expect(chosenAt()).toEqual([])
+      }).pipe(Effect.scoped)
+  )
+
+  it.live(
+    'a press on a clip chooses it, framed, and on an empty place none; Delete or Backspace erases the chosen clip, a step of undo, which brings it back chosen',
+    () =>
+      Effect.gen(function* () {
+        const core = yield* sessionCore((doc, by) => {
+          const [bass, keys] = [addTrack(doc, by), addTrack(doc, by)].map(Option.getOrThrow)
+          addClip(doc, by, { track: bass, tick: Tick(0) })
+          addClip(doc, by, { track: bass, tick: Tick(2 * barTicks) })
+          addClip(doc, by, { track: keys, tick: Tick(barTicks) })
+        })
+        const { lanes, chosenAt, pressClip, pressLane, key } = yield* drawn(core)
+        const ats = () => lanes().map(({ clips }) => clips.map(({ at }) => at))
+        const { undo, canUndo } = Context.get(core, DomainOps)
+        const registry = Context.get(core, AtomRegistry.AtomRegistry)
+        yield* until(() => lanes().length === 2)
+        // Nothing chosen, nothing erased.
+        key('Delete')
+        expect(registry.get(canUndo)).toBe(false)
+
+        pressClip(0, '2')
+        yield* until(() => chosenAt().length === 1)
+        expect(chosenAt()).toEqual(['2'])
+        pressClip(1, '1')
+        yield* until(() => chosenAt()[0] === '1')
+        expect(chosenAt()).toEqual(['1'])
+        pressLane(0)
+        yield* until(() => chosenAt().length === 0)
+
+        pressClip(0, '2')
+        yield* until(() => chosenAt().length === 1)
+        key('Delete')
+        yield* until(() => ats()[0].length === 1)
+        expect(ats()).toEqual([['0'], ['1']])
+        expect(chosenAt()).toEqual([])
+        expect(undo()).toBe(true)
+        yield* until(() => chosenAt().length === 1)
+        expect([ats(), chosenAt()]).toEqual([[['0', '2'], ['1']], ['2']])
+        key('Backspace')
+        yield* until(() => ats()[0].length === 1)
+        expect(ats()).toEqual([['0'], ['1']])
       }).pipe(Effect.scoped)
   )
 
@@ -494,6 +570,7 @@ const sheetDrawn = ({ place = { down: 1.5, across: 20 }, focused = Option.none()
     s.shared(TrackIdsShared, ids(6))
       .shared(ScrolledToShared, place)
       .shared(EndShared, end)
+      .shared(ChosenClipShared, Option.none())
       .given({ sight: { rows: { from: 2, to: Option.some(4) }, bars: drawnBars, reach }, focused })
       .expectMount(SheetScroll({ place }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event }))))
       .expectMount(HeadFocus().pipe(Mount.map((focused) => ArrangementMessage.Focused({ focused }))))
@@ -531,6 +608,42 @@ describe('the sheet', () => {
         .send(ArrangementMessage.Focused({ focused: Option.some({ track: Id('track-2'), row: 2 }) }))
       expect(s.model.focused).toEqual(Option.some({ track: Id('track-2'), row: 2 }))
     })
+  )
+
+  it.effect(
+    'Delete or Backspace erases the chosen clip: not in text or a menu, not held down, not with another key',
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ArrangementNoDeps, {})
+        const place = { down: 0, across: 0 }
+        const clip = Id('clip')
+        s.shared(TrackIdsShared, ids(1))
+          .shared(ScrolledToShared, place)
+          .shared(EndShared, 1)
+          .shared(ChosenClipShared, Option.some(clip))
+          .expectMount(SheetScroll({ place }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event }))))
+          .expectMount(HeadFocus().pipe(Mount.map((focused) => ArrangementMessage.Focused({ focused }))))
+          .expectMount(LaneSpots().pipe(Mount.map((spot) => ArrangementMessage.DoubleClickedLane({ spot }))))
+          .expectMount(DrawPlayhead())
+        ;['Delete', 'Backspace'].forEach((key) => {
+          s.fireDocument('keydown', { key })
+            .expectDefaultPrevented()
+            .expectExact(EraseClip.make({ clip }))
+            .resolve(EraseClip, Component.noop)
+        })
+        ;[
+          { editable: true },
+          { modal: true },
+          { repeat: true },
+          { shift: true },
+          { meta: true },
+          { alt: true }
+        ].forEach((press) => {
+          s.fireDocument('keydown', { key: 'Delete', ...press }).expectIgnored()
+        })
+        // Nothing chosen, nothing erased.
+        s.shared(ChosenClipShared, Option.none()).fireDocument('keydown', { key: 'Delete' }).expectHandled()
+      }).pipe(Effect.scoped)
   )
 
   it.effect(
