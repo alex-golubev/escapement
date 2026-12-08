@@ -3,7 +3,15 @@ import { describe, expect, it } from '@effect/vitest'
 import { Id } from '@escapement/model'
 import { Effect, Option, Queue, Stream } from 'effect'
 import { vi } from 'vitest'
-import { type Holder, hasRow, headFocusIn, rowsInSight } from '../../src/arrangement/sheet'
+import {
+  barAt,
+  type Holder,
+  hasRow,
+  headFocusIn,
+  type LaneSpot,
+  laneSpotsIn,
+  rowsInSight
+} from '../../src/arrangement/sheet'
 import { until } from '../frames'
 
 describe('rowsInSight', () => {
@@ -67,5 +75,49 @@ describe('headFocusIn', () => {
       heads.querySelector('[data-track="b"]')?.setAttribute('aria-posinset', '1')
       expect(yield* next).toEqual(Option.some({ track: Id('b'), row: 0 }))
     }).pipe(Effect.scoped)
+  )
+})
+
+describe('barAt', () => {
+  it('the bar under the pointer, from 0; none left of the lane, or on a lane not laid out', () => {
+    expect([100, 149, 150, 275].map((x) => barAt(x, 100, 50))).toEqual([0, 0, 1, 3].map(Option.some))
+    expect([barAt(99, 100, 50), barAt(120, 100, 0), barAt(120, 100, Number.NaN)]).toEqual([
+      Option.none(),
+      Option.none(),
+      Option.none()
+    ])
+  })
+})
+
+describe('laneSpotsIn', () => {
+  it.live(
+    'tells the track and the bar of a double click on an empty place of a lane: not on a clip, nor past the lanes',
+    () =>
+      Effect.gen(function* () {
+        const lanes = document.createElement('div')
+        lanes.innerHTML = '<div data-lane="a" style="--bar-w: 50px"><div class="clip"><span>a</span></div></div>'
+        const clip = lanes.querySelector('.clip')
+        document.body.append(lanes)
+        yield* Effect.addFinalizer(() => Effect.sync(() => lanes.remove()))
+        const lane = lanes.firstElementChild
+        const name = lanes.querySelector('.clip span')
+        expect([lane, name]).not.toContain(null)
+        vi.spyOn(lane as Element, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 800, 64))
+        const told = yield* Queue.unbounded<LaneSpot>()
+        yield* Effect.forkScoped(
+          Stream.runForEach(laneSpotsIn(lanes), (spot) => Queue.offer(told, spot)),
+          { startImmediately: true }
+        )
+        const doubleClick = (on: Element | null, clientX: number) =>
+          on?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX }))
+        doubleClick(name, 130)
+        // By its box, in its time.
+        doubleClick(clip, 145)
+        doubleClick(lanes, 130)
+        doubleClick(lane, 99)
+        doubleClick(lane, 275)
+        expect(yield* Queue.take(told).pipe(Effect.timeout('1 second'))).toEqual({ track: Id('a'), bar: 3 })
+        expect(yield* Queue.size(told)).toBe(0)
+      }).pipe(Effect.scoped)
   )
 })
