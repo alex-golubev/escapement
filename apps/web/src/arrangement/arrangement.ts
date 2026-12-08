@@ -1,5 +1,5 @@
 import { Tick, ticksPerQuarter } from '@escapement/engine-description'
-import { barTicks, storedId } from '@escapement/model'
+import { arrangementEnd, barTicks, storedId } from '@escapement/model'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -14,11 +14,11 @@ import { ProjectView } from '../services/project-view'
 import { ProjectSession } from '../services/session'
 import { Head } from './head'
 import { Lane } from './lane'
-import { byFocus, HeadFocus, Holder, hasRow, LaneSpot, LaneSpots, Rows, SheetEvent, SheetScroll } from './sheet'
+import { byFocus, HeadFocus, Holder, LaneSpot, LaneSpots, Place, SheetEvent, SheetScroll, Sight, within } from './sheet'
 import './arrangement.css'
 
-/** The bars the ruler numbers, the lanes' lines as far: wider than a window gets, as the ruler doesn't scroll. */
-export const rulerBars = 64
+/** Bars past the arrangement's end on the sheet: room for what comes next. */
+export const roomBars = 16
 
 const barBeats = barTicks / ticksPerQuarter
 
@@ -35,21 +35,32 @@ export const TrackIdsShared = coreShared('TrackIds', Schema.Array(storedId), (co
   get(core(ProjectSession).project.trackIds)
 )
 
-/** How far the Arrangement is scrolled down, in tracks. */
-export const ScrolledDownShared = coreShared('ScrolledDown', Schema.Finite, (core, get) =>
-  get(core(ProjectView).arrangementScroll.down)
+/** Where the arrangement ends, in bars: at the end of its last clip's bar, a bar at least. */
+export const EndShared = coreShared(
+  'End',
+  Schema.Int,
+  (core, get) => arrangementEnd(get(core(ProjectSession).project.arrangementClips)) / barTicks
 )
 
-/** The Arrangement scrolled down so many tracks, kept in the view. */
-export class ScrollDown extends Command.Service<ScrollDown>()('arrangement/ScrollDown', {
-  args: { down: Schema.Finite }
-}) {
+/** How far the Arrangement is scrolled, down in tracks and across in bars. */
+export const ScrolledToShared = coreShared('ScrolledTo', Place, (core, get) => {
+  const { down, across } = core(ProjectView).arrangementScroll
+  return { down: get(down), across: get(across) }
+})
+
+/** The Arrangement scrolled to the place, kept in the view. */
+export class ScrollTo extends Command.Service<ScrollTo>()('arrangement/ScrollTo', { args: Place.fields }) {
   static readonly layer = this.toLayer(
     Effect.map(
       ProjectView,
       (view) =>
-        ({ down }) =>
-          logged(Effect.sync(() => view.scrollArrangement('down', down)))
+        ({ down, across }) =>
+          logged(
+            Effect.sync(() => {
+              view.scrollArrangement('down', down)
+              view.scrollArrangement('across', across)
+            })
+          )
     )
   )
 }
@@ -85,6 +96,13 @@ export class AddClip extends Command.Service<AddClip>()('arrangement/AddClip', {
   )
 }
 
+/** Before the sheet tells what of it is in sight: no row, no bar. */
+const unseen: Sight = {
+  rows: { from: 0, to: Option.some(0) },
+  bars: { from: 0, to: Option.some(0) },
+  reach: 0
+}
+
 export const ArrangementMessage = UiSchema.TaggedEnum({
   ClickedAddTrack: {},
   DoubleClickedLane: { spot: LaneSpot },
@@ -95,29 +113,34 @@ export const ArrangementMessage = UiSchema.TaggedEnum({
 /**
  * The tracks' heads on the left, a row each, + Track under them; their lanes with their clips, the bars along the
  * ruler and down the lanes, and the playhead across them, drawn every frame. A double click on a lane adds a clip
- * there. The heads and the lanes scroll down under the ruler, as far as the view keeps: only the rows in sight are
- * drawn, and three each way, and the head with the focus wherever it is, and those by it.
+ * there. The lanes scroll down under the ruler and across under the heads, as far as the view keeps, to `roomBars` past
+ * the arrangement's end. Only the rows in sight are drawn, and three each way, and the head with the focus wherever it
+ * is, and those by it; of their bars, only the pieces in sight, and one each way.
  */
 export const ArrangementNoDeps = Html.component({
   name: 'Arrangement',
-  /** The rows in sight; the head with the focus. */
-  model: Schema.Struct({ rows: Rows, focused: Schema.Option(Holder) }),
+  /** What of the sheet is in sight; the head with the focus. */
+  model: Schema.Struct({ sight: Sight, focused: Schema.Option(Holder) }),
   message: ArrangementMessage,
-  reads: { tracks: TrackIdsShared, down: ScrolledDownShared }
+  reads: { tracks: TrackIdsShared, place: ScrolledToShared, end: EndShared }
 }).make({
-  init: () => ({ rows: { from: 0, to: Option.some(0) }, focused: Option.none() }),
+  init: () => ({ sight: unseen, focused: Option.none() }),
   update: {
     ClickedAddTrack: ($) => $.run(AddTrack.make()),
     DoubleClickedLane: ($, { spot }) => $.run(AddClip.make(spot)),
     Scrolled: ($, { event }) =>
       SheetEvent.match(event, {
-        Sighted: ({ rows }) => $.evolve({ rows }),
-        Stood: ({ down }) => $.run(ScrollDown.make({ down }))
+        Sighted: ({ sight }) => $.evolve({ sight }),
+        Stood: ({ place }) => $.run(ScrollTo.make(place))
       }),
     Focused: ($, { focused }) => $.evolve({ focused })
   },
-  view: (h, { rows, focused }) => {
-    const { tracks, down } = h.reads
+  view: (h, { sight, focused }) => {
+    const { tracks, place, end } = h.reads
+    const { rows, bars } = sight
+    const length = Math.max(end + roomBars, sight.reach)
+    // Past the sheet's bars, the window's: the ruler cuts off what is past both.
+    const ruled = Option.getOrElse(bars.to, () => length)
     // Where the head with the focus is now; gone, where it was: the focus goes on to one by it.
     const near = Option.map(focused, ({ track, row }) => {
       const at = tracks.indexOf(track)
@@ -126,11 +149,11 @@ export const ArrangementNoDeps = Html.component({
     return h.section
       .class('arrangement')
       .attr('aria-label', 'Arrangement')
-      .style({ '--beats': String(barBeats), '--bars': String(rulerBars), '--tracks': String(tracks.length) })
+      .style({ '--beats': String(barBeats), '--bars': String(length), '--tracks': String(tracks.length) })
       .children(
         h.div
           .class('arrangement__scroller')
-          .onMount(SheetScroll({ down }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event }))))
+          .onMount(SheetScroll({ place }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event }))))
           .children(
             h.div.class('arrangement__sheet').children(
               h.div
@@ -140,7 +163,14 @@ export const ArrangementNoDeps = Html.component({
                 .class('ruler')
                 .attr('aria-hidden', 'true')
                 .children(
-                  ...Array.from({ length: rulerBars }, (_, bar) => h.span.class('ruler__bar').children(barText(bar)))
+                  ...Array.from({ length: Math.max(0, ruled - bars.from) }, (_, at) => {
+                    const bar = bars.from + at
+                    return h.span
+                      .key(String(bar))
+                      .class('ruler__bar')
+                      .style({ '--bar': String(bar) })
+                      .children(barText(bar))
+                  })
                 ),
               h.div
                 .class('heads')
@@ -153,7 +183,7 @@ export const ArrangementNoDeps = Html.component({
                     .children(
                       // Out of sight, the focus stays in its head: not lost to the page.
                       ...tracks.flatMap((track, row) =>
-                        hasRow(rows, row) || byFocus(near, row)
+                        within(rows, row) || byFocus(near, row)
                           ? [Head(h, { key: track, props: { track, row, of: tracks.length } })]
                           : []
                       )
@@ -177,7 +207,7 @@ export const ArrangementNoDeps = Html.component({
                 .onMount(LaneSpots().pipe(Mount.map((spot) => ArrangementMessage.DoubleClickedLane({ spot }))))
                 .children(
                   ...tracks.flatMap((track, row) =>
-                    hasRow(rows, row) ? [Lane(h, { key: track, props: { track, row } })] : []
+                    within(rows, row) ? [Lane(h, { key: track, props: { track, row, bars } })] : []
                   )
                 ),
               h.div.class('playhead').attr('aria-hidden', 'true').onMount(DrawPlayhead())
@@ -189,5 +219,5 @@ export const ArrangementNoDeps = Html.component({
 })
 
 export const Arrangement = ArrangementNoDeps.pipe(
-  Component.provide(Layer.mergeAll(AddTrack.layer, AddClip.layer, ScrollDown.layer))
+  Component.provide(Layer.mergeAll(AddTrack.layer, AddClip.layer, ScrollTo.layer))
 )
