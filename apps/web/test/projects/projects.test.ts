@@ -5,8 +5,8 @@ import { TestClock } from 'effect/testing'
 import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator, HtmlPlay, HtmlScene } from 'effect/ui/html/testing'
 import { Locator, Story, TestHost } from 'effect/ui/testing'
+import { CheckWindowFocus } from '../../src/components/name-field'
 import {
-  CheckWindowFocus,
   DeleteProject,
   listUnavailable,
   NewProject,
@@ -86,7 +86,7 @@ describe('Projects', () => {
       again
         .send(ProjectsMessage.UpdatedNameField({ draft: ` ${night.name}` }))
         .send(ProjectsMessage.BlurredNameField())
-        .resolve(CheckWindowFocus, ProjectsMessage.CheckedWindowFocus({ focused: true }))
+        .resolve(CheckWindowFocus, true)
         .expectNone()
       expect(again.model.renaming).toEqual(Option.none())
     })
@@ -97,7 +97,7 @@ describe('Projects', () => {
       const s = yield* renamingNight
       s.send(ProjectsMessage.UpdatedNameField({ draft: 'Night ride' }))
         .send(ProjectsMessage.BlurredNameField())
-        .resolve(CheckWindowFocus, ProjectsMessage.CheckedWindowFocus({ focused: true }))
+        .resolve(CheckWindowFocus, true)
         .expectExact(RenameProject.make({ id: night.id, name: 'Night ride' }))
         .resolve(RenameProject, ProjectsMessage.FailedWrite({ write: 'rename' }))
       expect(s.model.refused).toEqual(Option.some('rename'))
@@ -116,7 +116,7 @@ describe('Projects', () => {
       const s = yield* renamingNight
       s.send(ProjectsMessage.UpdatedNameField({ draft: 'Night ri' }))
         .send(ProjectsMessage.BlurredNameField())
-        .resolve(CheckWindowFocus, ProjectsMessage.CheckedWindowFocus({ focused: false }))
+        .resolve(CheckWindowFocus, false)
         .expectNone()
       expect(s.model.renaming).toEqual(Option.some({ id: night.id, name: night.name, draft: 'Night ri' }))
     })
