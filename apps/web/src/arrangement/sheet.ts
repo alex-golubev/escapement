@@ -1,5 +1,5 @@
 import { Id, storedId } from '@escapement/model'
-import { Effect, MutableRef, Option, Queue, Schema, Stream } from 'effect'
+import { Effect, Filter, MutableRef, Option, Queue, Schema, Stream } from 'effect'
 import { Mount, UiSchema } from 'effect/ui'
 
 /** Rows drawn past those in sight, above and below: a quick scroll finds them there. */
@@ -215,3 +215,36 @@ export const headFocusIn = (heads: HTMLElement) => {
 }
 
 export const HeadFocus = Mount.makeStream('HeadFocus', {}, headFocusIn)
+
+/** Where a double click on a lane asks for a clip: on the track whose lane it is, in the bar under the pointer, from 0. */
+export const LaneSpot = Schema.Struct({ track: storedId, bar: Schema.Int })
+export type LaneSpot = typeof LaneSpot.Type
+
+/** The bar under the pointer at `x`, on a lane from `left`, its bars `bar` wide; none on a lane not laid out. */
+export const barAt = (x: number, left: number, bar: number) =>
+  Option.liftPredicate(Math.floor((x - left) / bar), (at) => Number.isInteger(at) && at >= 0)
+
+/** The lane a pointer event is on, at an empty place of it: not on a clip. */
+const laneAt = (target: EventTarget | null) =>
+  Option.flatMapNullishOr(
+    Option.filter(
+      Option.liftPredicate(target, (target) => target instanceof Element),
+      (target) => target.closest('.clip') === null
+    ),
+    (target) => target.closest<HTMLElement>('[data-lane]')
+  )
+
+const spotOf = ({ target, clientX }: MouseEvent) =>
+  Option.flatMap(laneAt(target), (lane) =>
+    Option.zipWith(
+      Option.fromNullishOr(lane.getAttribute('data-lane')),
+      barAt(clientX, lane.getBoundingClientRect().left, lengthOf(lane, '--bar-w')),
+      (track, bar): LaneSpot => ({ track: Id(track), bar })
+    )
+  )
+
+/** Each double click on an empty place of a lane in `lanes`: where it asks for a clip. */
+export const laneSpotsIn = (lanes: HTMLElement) =>
+  Stream.fromEventListener<MouseEvent>(lanes, 'dblclick').pipe(Stream.filterMap(Filter.fromPredicateOption(spotOf)))
+
+export const LaneSpots = Mount.makeStream('LaneSpots', {}, laneSpotsIn)

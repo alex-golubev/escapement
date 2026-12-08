@@ -1,4 +1,4 @@
-import { ticksPerQuarter } from '@escapement/engine-description'
+import { Tick, ticksPerQuarter } from '@escapement/engine-description'
 import { barTicks, storedId } from '@escapement/model'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { Command, Component, Mount, UiSchema } from 'effect/ui'
@@ -13,7 +13,8 @@ import { DomainOps } from '../services/domain-ops'
 import { ProjectView } from '../services/project-view'
 import { ProjectSession } from '../services/session'
 import { Head } from './head'
-import { byFocus, HeadFocus, Holder, hasRow, Rows, SheetEvent, SheetScroll } from './sheet'
+import { Lane } from './lane'
+import { byFocus, HeadFocus, Holder, hasRow, LaneSpot, LaneSpots, Rows, SheetEvent, SheetScroll } from './sheet'
 import './arrangement.css'
 
 /** The bars the ruler numbers, the lanes' lines as far: wider than a window gets, as the ruler doesn't scroll. */
@@ -65,17 +66,37 @@ export class AddTrack extends Command.Service<AddTrack>()('arrangement/AddTrack'
   )
 }
 
+/**
+ * A clip from the start of the bar, from 0, as long as a new one with no notes is: a bar. A step of undo; none past the
+ * end of time.
+ */
+export class AddClip extends Command.Service<AddClip>()('arrangement/AddClip', { args: LaneSpot.fields }) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      DomainOps,
+      (ops) =>
+        ({ track, bar }) =>
+          logged(
+            Effect.asVoid(
+              Effect.sync(() => Option.map(Tick.option(bar * barTicks), (tick) => ops.addClip({ track, tick })))
+            )
+          )
+    )
+  )
+}
+
 export const ArrangementMessage = UiSchema.TaggedEnum({
   ClickedAddTrack: {},
+  DoubleClickedLane: { spot: LaneSpot },
   Scrolled: { event: SheetEvent },
   Focused: { focused: Schema.Option(Holder) }
 })
 
 /**
- * The tracks' heads on the left, a row each, + Track under them; the bars along the ruler and down the lanes, and the
- * playhead across them, drawn every frame. The heads and the lanes scroll down under the ruler, as far as the view
- * keeps: only the heads in sight are drawn, and three each way, and the one with the focus wherever it is, and those by
- * it.
+ * The tracks' heads on the left, a row each, + Track under them; their lanes with their clips, the bars along the
+ * ruler and down the lanes, and the playhead across them, drawn every frame. A double click on a lane adds a clip
+ * there. The heads and the lanes scroll down under the ruler, as far as the view keeps: only the rows in sight are
+ * drawn, and three each way, and the head with the focus wherever it is, and those by it.
  */
 export const ArrangementNoDeps = Html.component({
   name: 'Arrangement',
@@ -87,6 +108,7 @@ export const ArrangementNoDeps = Html.component({
   init: () => ({ rows: { from: 0, to: Option.some(0) }, focused: Option.none() }),
   update: {
     ClickedAddTrack: ($) => $.run(AddTrack.make()),
+    DoubleClickedLane: ($, { spot }) => $.run(AddClip.make(spot)),
     Scrolled: ($, { event }) =>
       SheetEvent.match(event, {
         Sighted: ({ rows }) => $.evolve({ rows }),
@@ -148,7 +170,16 @@ export const ArrangementNoDeps = Html.component({
                       .children(Icon(h, Plus), 'Track')
                   )
                 ),
-              h.div.class('lanes'),
+              h.div
+                .class('lanes')
+                // A screen reader hears of clips once they can be chosen.
+                .attr('aria-hidden', 'true')
+                .onMount(LaneSpots().pipe(Mount.map((spot) => ArrangementMessage.DoubleClickedLane({ spot }))))
+                .children(
+                  ...tracks.flatMap((track, row) =>
+                    hasRow(rows, row) ? [Lane(h, { key: track, props: { track, row } })] : []
+                  )
+                ),
               h.div.class('playhead').attr('aria-hidden', 'true').onMount(DrawPlayhead())
             )
           ),
@@ -157,4 +188,6 @@ export const ArrangementNoDeps = Html.component({
   }
 })
 
-export const Arrangement = ArrangementNoDeps.pipe(Component.provide(Layer.mergeAll(AddTrack.layer, ScrollDown.layer)))
+export const Arrangement = ArrangementNoDeps.pipe(
+  Component.provide(Layer.mergeAll(AddTrack.layer, AddClip.layer, ScrollDown.layer))
+)

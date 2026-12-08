@@ -1,4 +1,10 @@
-/* Lengths, so the sheet reads them in pixels: what rows are in sight, and how far down a track is. */
+/* Lengths, so the sheet reads them in pixels: what rows are in sight, how far down a track is, what bar a click is in. */
+@property --bar-w {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0;
+}
+
 @property --row-h {
   syntax: "<length>";
   inherits: true;
@@ -23,6 +29,8 @@
   --row-h: round(4rem, 1px);
   --ruler-h: 1.75rem;
   --add-h: 2.75rem;
+  /* Between neighbouring clips: half on each side, the time where one ends and the next starts in its middle. */
+  --clip-gap: 0.5rem;
   /* A phrase's line, every fourth bar's: brighter than a bar's. */
   --phrase-line: #3b4352;
 
@@ -248,7 +256,7 @@
   gap: var(--u);
 }
 
-/* M and S, small as the prototype's; on, filled amber as Play, in bold. */
+/* M and S, small; on, filled amber as Play, in bold. */
 .head__btn {
   padding: 0.125rem 0.375rem;
   border: 1px solid var(--line);
@@ -306,6 +314,7 @@
 /* A line under each track's row, over the bars' lines, every fourth brighter, as far as the ruler numbers them. */
 .lanes {
   grid-area: lanes;
+  position: relative;
   background-color: var(--s-well);
   background-image:
     repeating-linear-gradient(to bottom, transparent 0 calc(var(--row-h) - 1px), var(--line) 0 var(--row-h)),
@@ -316,6 +325,57 @@
     calc(var(--bars) * var(--bar-w)) 100%,
     calc(var(--bars) * var(--bar-w)) 100%;
   background-repeat: no-repeat;
+}
+
+/* On its row, as wide as the lanes: its clips, each from `--at` bars, `--length` bars long. */
+.lane {
+  position: absolute;
+  top: calc(var(--row) * var(--row-h));
+  right: 0;
+  left: 0;
+  height: var(--row-h);
+}
+
+/* A clip: all its time on its row, so what is pressed by its box is on it. */
+.clip {
+  position: absolute;
+  top: 0;
+  left: calc(var(--at) * var(--bar-w));
+  width: calc(var(--length) * var(--bar-w));
+  height: calc(var(--row-h) - 1px);
+  padding: 0.375rem calc(var(--clip-gap) / 2);
+}
+
+/* Its track's colour, a fill of it, the name on top; one too short for the gap is a line. */
+.clip__box {
+  min-width: 0.125rem;
+  height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--colour);
+  border-radius: var(--r-sm);
+  /* Solid over the lane's ground: the bars' lines don't show through. */
+  background: color-mix(in srgb, var(--colour) 40%, var(--s-well));
+}
+
+.clip__name {
+  display: block;
+  padding: 0.375rem;
+  overflow: hidden;
+  color: var(--t-hi);
+  font-size: 0.5625rem;
+  line-height: 1.5;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Not heard: the fill dims, the name stays readable. */
+.lane[data-unheard] .clip__box {
+  border-color: color-mix(in srgb, var(--colour) 45%, var(--s-well));
+  background: color-mix(in srgb, var(--colour) 14%, var(--s-well));
+}
+
+.lane[data-unheard] .clip__name {
+  color: var(--t-mid);
 }
 
 /* With no track yet, over the lanes: what to do first. */

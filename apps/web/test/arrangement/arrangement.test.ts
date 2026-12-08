@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from '@effect/vitest'
-import { newTrackVolume } from '@escapement/engine-description'
+import { newTrackVolume, Tick } from '@escapement/engine-description'
 import {
+  addClip,
   addTrack,
   barTicks,
   HoldTarget,
@@ -9,6 +10,7 @@ import {
   Id,
   noHolds,
   renameTrack,
+  resizeClip,
   setTrackStrip,
   trackColours
 } from '@escapement/model'
@@ -30,7 +32,8 @@ import {
   TrackIdsShared
 } from '../../src/arrangement/arrangement'
 import { Head, mixText } from '../../src/arrangement/head'
-import { HeadFocus, type Holder, SheetEvent, SheetScroll } from '../../src/arrangement/sheet'
+import { Lane } from '../../src/arrangement/lane'
+import { HeadFocus, type Holder, LaneSpots, SheetEvent, SheetScroll } from '../../src/arrangement/sheet'
 import { Panel } from '../../src/panel/panel'
 import { DomainOps } from '../../src/services/domain-ops'
 import { EngineState } from '../../src/services/engine-host'
@@ -95,6 +98,20 @@ const drawn = (core: Core) =>
     const nameHint = (row: number) => name(row)?.getAttribute('data-hint')
     const trackAt = (row: number) =>
       Id(element.querySelectorAll('ol[aria-label="Tracks"] > .head')[row]?.getAttribute('data-track') ?? '')
+    const laneAt = (row: number) => element.querySelectorAll<HTMLElement>('.lanes > .lane')[row]
+    /** What each lane shows, top to bottom: its clips, each where it starts and how long, in bars. */
+    const lanes = () =>
+      Array.from(element.querySelectorAll<HTMLElement>('.lanes > .lane'), (lane) => ({
+        row: lane.style.getPropertyValue('--row'),
+        colour: lane.style.getPropertyValue('--colour'),
+        heard: !lane.hasAttribute('data-unheard'),
+        clips: Array.from(lane.querySelectorAll<HTMLElement>('.clip'), (clip) => ({
+          at: clip.style.getPropertyValue('--at'),
+          length: clip.style.getPropertyValue('--length'),
+          name: text(clip, '.clip__name'),
+          hint: clip.getAttribute('data-hint')
+        }))
+      }))
     /** What has the focus, by its text. */
     const focused = () => element.ownerDocument.activeElement?.textContent
     /** The track whose head the Arrangement was told last has the focus. */
@@ -128,7 +145,9 @@ const drawn = (core: Core) =>
       name,
       trackAt,
       focused,
-      held
+      held,
+      laneAt,
+      lanes
     }
   })
 
@@ -209,6 +228,59 @@ describe('the Arrangement', () => {
       expect(region()?.style.getPropertyValue('--tracks')).toBe('2')
       expect(none()).toBeUndefined()
     }).pipe(Effect.scoped)
+  )
+
+  it.live(
+    "a lane a track, on its row: its clips from where they start and as long as they play, in its colour and named by it, the earliest first; dim while it isn't heard",
+    () =>
+      Effect.gen(function* () {
+        const core = yield* sessionCore((doc, by) => {
+          const [bass, keys] = [addTrack(doc, by), addTrack(doc, by)].map(Option.getOrThrow)
+          renameTrack(doc, by, bass, 'Bass')
+          renameTrack(doc, by, keys, 'Keys')
+          addClip(doc, by, { track: bass, tick: Tick(2 * barTicks) })
+          addClip(doc, by, { track: bass, tick: Tick(0) })
+          const long = Option.getOrThrow(addClip(doc, by, { track: keys, tick: Tick(barTicks / 4) }))
+          resizeClip(doc, by, long, 3 * barTicks)
+        })
+        const { lanes, press, trackAt } = yield* drawn(core)
+        yield* until(() => lanes().length === 2)
+        const clip = (name: string, at: string, length: string) => ({ name, at, length, hint: `A clip on ${name}` })
+        expect(lanes()).toEqual([
+          {
+            row: '0',
+            colour: trackColours[0].colour,
+            heard: true,
+            clips: [clip('Bass', '0', '1'), clip('Bass', '2', '1')]
+          },
+          { row: '1', colour: trackColours[1].colour, heard: true, clips: [clip('Keys', '0.25', '3')] }
+        ])
+        press(1, 'Solo')
+        yield* until(() => !lanes()[0].heard)
+        expect(lanes()[1].heard).toBe(true)
+        Context.get(core, DomainOps).renameTrack(trackAt(0), 'Bass line')
+        yield* until(() => lanes()[0].clips[0].name === 'Bass line')
+        expect(lanes()[0].clips.map(({ hint }) => hint)).toEqual(['A clip on Bass line', 'A clip on Bass line'])
+      }).pipe(Effect.scoped)
+  )
+
+  it.live(
+    "a double click on an empty place of a lane adds a clip there, a bar long from the bar's start: a step of undo",
+    () =>
+      Effect.gen(function* () {
+        const core = yield* sessionCore((doc, by) => {
+          renameTrack(doc, by, Option.getOrThrow(addTrack(doc, by)), 'Bass')
+        })
+        const { lanes, laneAt } = yield* drawn(core)
+        yield* until(() => lanes().length === 1)
+        // Nothing is laid out here: the lane stands at the window's left, its bars as wide as given.
+        laneAt(0)?.style.setProperty('--bar-w', '64px')
+        laneAt(0)?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 3 * 64 + 50 }))
+        yield* until(() => lanes()[0].clips.length === 1)
+        expect(lanes()[0].clips).toEqual([{ name: 'Bass', at: '3', length: '1', hint: 'A clip on Bass' }])
+        expect(Context.get(core, DomainOps).undo()).toBe(true)
+        yield* until(() => lanes()[0].clips.length === 0)
+      }).pipe(Effect.scoped)
   )
 
   it.live("a track's pan and volume as heard: what a control turning them plays, then the project's again", () =>
@@ -403,18 +475,21 @@ const scrolled = (event: SheetEvent) => ArrangementMessage.Scrolled({ event })
 const ids = (count: number) => Array.from({ length: count }, (_, at) => Id(`track-${at}`))
 
 /**
- * The heads drawn, by their key and props, of six tracks with the third and the fourth in sight: the sheet opened `down`
- * tracks, the focus in the head `focused`.
+ * The heads and the lanes drawn, by their key and props, of six tracks with the third and the fourth in sight: the sheet
+ * opened `down` tracks, the focus in the head `focused`.
  */
-const headsDrawn = (down: number, focused: Option.Option<Holder>) =>
+const rowsDrawn = (down: number, focused: Option.Option<Holder>) =>
   Effect.map(HtmlScene.make(ArrangementNoDeps, {}), (s) => {
     s.shared(TrackIdsShared, ids(6))
       .shared(ScrolledDownShared, down)
       .given({ rows: { from: 2, to: Option.some(4) }, focused })
       .expectMount(SheetScroll({ down }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event }))))
       .expectMount(HeadFocus().pipe(Mount.map((focused) => ArrangementMessage.Focused({ focused }))))
+      .expectMount(LaneSpots().pipe(Mount.map((spot) => ArrangementMessage.DoubleClickedLane({ spot }))))
       .expectMount(DrawPlayhead())
-    return Scene.children(s.view, Head).map(({ key, props }) => ({ key, props }))
+    const drawn = (component: typeof Head | typeof Lane) =>
+      Scene.children(s.view, component).map(({ key, props }) => ({ key, props }))
+    return { heads: drawn(Head), lanes: drawn(Lane) }
   })
 
 /** A head drawn on its row, of `of` tracks. */
@@ -438,7 +513,10 @@ describe('the sheet', () => {
 
   it.effect('opens where the view has it; a head each row in sight, with its row among all', () =>
     Effect.gen(function* () {
-      expect(yield* headsDrawn(1.5, Option.none())).toEqual([2, 3].map(drawnRow(6)))
+      expect(yield* rowsDrawn(1.5, Option.none())).toEqual({
+        heads: [2, 3].map(drawnRow(6)),
+        lanes: [2, 3].map((row) => ({ key: `track-${row}`, props: { track: `track-${row}`, row } }))
+      })
     })
   )
 
@@ -453,7 +531,7 @@ describe('the sheet', () => {
             { track: Id('track-0'), row: 1 },
             { track: Id('gone'), row: 5 }
           ],
-          (focused) => headsDrawn(2, Option.some(focused))
+          (focused) => Effect.map(rowsDrawn(2, Option.some(focused)), ({ heads }) => heads)
         )
         expect(drawn).toEqual(
           [
