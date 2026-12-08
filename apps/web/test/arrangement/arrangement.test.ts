@@ -318,7 +318,7 @@ describe('the Arrangement', () => {
         yield* until(() => chosen().length === 2)
         expect(chosen()).toEqual([none, none])
         expect(panel()).toEqual({ name: 'Nothing chosen', line: 'Nothing chosen' })
-        expect(nameHint(0)).toBe('Bass: click to show it in the panel')
+        expect(nameHint(0)).toBe('Bass: click to show it in the panel, double-click to rename; right-click for more')
 
         // The heads and the panel are drawn apart: each is waited for.
         choose(1)

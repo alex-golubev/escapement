@@ -1,9 +1,14 @@
 import { formatShort, gainText, type StripParam, type StripParamId, strip } from '@escapement/engine-description'
 import { HoldTarget, type Id, storedId } from '@escapement/model'
-import { Effect, Layer, Option, Schema } from 'effect'
+import { Effect, Layer, Match, Option, Schema } from 'effect'
 import { Command, Component, UiSchema } from 'effect/ui'
-import { Html } from 'effect/ui/html'
+import { Html, HtmlCommand } from 'effect/ui/html'
+import { Menu } from 'effect/ui/kit'
+import { Ellipsis } from 'lucide'
+import { Icon } from '../components/icons'
 import { logged } from '../components/logged'
+import { CheckWindowFocus, isRenameKey, NameField } from '../components/name-field'
+import { askedAt, MenuAt, MenuKey, openAt } from '../components/popup-menu'
 import { coreFamily } from '../queries/core-shared'
 import { DomainOps } from '../services/domain-ops'
 import { ProjectView } from '../services/project-view'
@@ -92,11 +97,50 @@ export class ChooseTrack extends Command.Service<ChooseTrack>()('arrangement/Cho
   )
 }
 
+/** The track named so, without the spaces around: a step of undo. A name left empty, or as it was, changes nothing. */
+export class RenameTrack extends Command.Service<RenameTrack>()('arrangement/RenameTrack', {
+  args: { track: storedId, name: Schema.String }
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      DomainOps,
+      (ops) =>
+        ({ track, name }) =>
+          logged(Effect.asVoid(Effect.sync(() => ops.renameTrack(track, name))))
+    )
+  )
+}
+
+/** The track and its clips taken away: a step of undo, which brings them back. */
+export class DeleteTrack extends Command.Service<DeleteTrack>()('arrangement/DeleteTrack', {
+  args: { track: storedId }
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      DomainOps,
+      (ops) =>
+        ({ track }) =>
+          logged(Effect.asVoid(Effect.sync(() => ops.deleteTrack(track))))
+    )
+  )
+}
+
 export const HeadMessage = UiSchema.TaggedEnum({
   ClickedName: { track: storedId },
   /** M, to what it doesn't show: a click on what another tab changed just now doesn't take that back. */
   ClickedMute: { track: storedId, mute: Schema.Boolean },
-  ClickedSolo: { track: storedId }
+  ClickedSolo: { track: storedId },
+  RequestedOpenMenu: { at: MenuAt },
+  RequestedCloseMenu: {},
+  /** From the menu, F2 in the head, or a double click on the name. */
+  RequestedRename: {},
+  PickedDelete: {},
+  UpdatedNameField: { draft: Schema.String },
+  SubmittedNameForm: {},
+  BlurredNameField: {},
+  /** After the field lost the focus: whether the page's window kept it, or another window took it. */
+  CheckedWindowFocus: { focused: Schema.Boolean },
+  PressedEscapeInNameField: {}
 })
 export type HeadMessage = typeof HeadMessage.Type
 
@@ -109,7 +153,8 @@ export const placeText = (row: number) => String(row + 1).padStart(2, '0')
 export const mixText = ({ pan, volume }: Pick<TrackHead, 'pan' | 'volume'>) =>
   `${formatShort(panParam, pan)} • ${gainText(volume)}`
 
-const nameHint = ({ name }: TrackHead) => `${name}: click to show it in the panel`
+const nameHint = ({ name }: TrackHead) =>
+  `${name}: click to show it in the panel, double-click to rename; right-click for more`
 
 const muteHint = ({ name, mute }: TrackHead) =>
   mute
@@ -121,25 +166,76 @@ const soloHint = ({ name, solo }: TrackHead) =>
     ? `In your solo: you hear ${name} and the other tracks in it. Only for you; click to take it out`
     : `Solo: hear ${name} alone, or with the other tracks in your solo. Only for you, the others hear the project`
 
-/**
- * A track's head, on its row: its colour down the left; its number and name, which chooses it, M and S; its
- * instrument, and how its strip sends it on, dim while the track isn't heard. Chosen, it is lighter.
- */
-export const HeadNoDeps = Html.component({
+const headItems = [
+  { value: 'rename', label: 'Rename' },
+  { value: 'delete', label: 'Delete' }
+]
+
+/** F2 renames the track, from anywhere in its head. */
+const renameKey = (press: Html.KeyPayload) => (isRenameKey(press) ? HeadMessage.RequestedRename() : undefined)
+
+/** Its name, which chooses it. */
+const HeadName = Html.ref('HeadName', 'button')
+
+const HeadField = Html.ref('HeadField', 'input')
+
+/** Back on the name once its field goes, so the keys carry on from there. */
+const backToName = HtmlCommand.Focus.make({ ref: HeadName }).pipe(Command.asNoop)
+
+const HeadDef = Html.component({
   name: 'Head',
   /** Its row, from 0, of `of`. */
   props: Schema.Struct({ track: storedId, row: Schema.Int, of: Schema.Int }),
-  model: Schema.Struct({}),
+  model: Schema.Struct({
+    /** Where its menu is open. */
+    menu: Schema.Option(MenuAt),
+    /** Its name as typed over, while it is. */
+    draft: Schema.Option(Schema.String)
+  }),
   message: HeadMessage,
   reads: { head: { owner: TrackHeadShared, select: (_model, { track }) => track } }
-}).make({
-  init: () => ({}),
+})
+
+/** The name typed given to the track, which keeps it without the spaces around; the field gone. */
+const renamed = HeadDef.update(($) =>
+  $.evolve({ draft: Option.none() }).run(
+    ...Option.toArray(Option.map($.model.draft, (name) => RenameTrack.make({ track: $.props.track, name })))
+  )
+)
+
+/**
+ * A track's head, on its row: its colour down the left; its number and name, which chooses it, ⋯, M and S; its
+ * instrument, and how its strip sends it on, dim while the track isn't heard. Chosen, it is lighter. ⋯ or a right click
+ * opens its menu, to rename or delete the track; F2 or a double click on the name renames it, typed over in place.
+ */
+export const HeadNoDeps = HeadDef.make({
+  init: () => ({ menu: Option.none(), draft: Option.none() }),
   update: {
     ClickedName: ($, { track }) => $.run(ChooseTrack.make({ track })),
     ClickedMute: ($, { track, mute }) => $.run(SetMute.make({ track, mute })),
-    ClickedSolo: ($, { track }) => $.run(ToggleSolo.make({ track }))
+    ClickedSolo: ($, { track }) => $.run(ToggleSolo.make({ track })),
+    RequestedOpenMenu: ($, { at }) => $.evolve({ menu: Option.some(at) }),
+    RequestedCloseMenu: ($) => $.evolve({ menu: Option.none() }),
+    RequestedRename: ($) =>
+      Option.match($.reads.head, {
+        onNone: () => $.model,
+        onSome: ({ name }) =>
+          $.evolve({ draft: Option.some(name) }).run(
+            HtmlCommand.Focus.make({ ref: HeadField }).pipe(Command.asNoop),
+            HtmlCommand.Select.make({ ref: HeadField }).pipe(Command.asNoop)
+          )
+      }),
+    PickedDelete: ($) => $.run(DeleteTrack.make({ track: $.props.track })),
+    UpdatedNameField: ($, { draft }) => $.evolve({ draft: Option.map($.model.draft, () => draft) }),
+    SubmittedNameForm: ($, message) => renamed($, message).run(backToName),
+    BlurredNameField: ($) =>
+      $.run(CheckWindowFocus.make().pipe(Command.map((focused) => HeadMessage.CheckedWindowFocus({ focused })))),
+    // Leaving the field for another place on the page keeps what was typed, as Enter does, and the focus stays where it
+    // went; leaving it for another window keeps the field, to come back to.
+    CheckedWindowFocus: ($, message) => (message.focused ? renamed($, message) : $.model),
+    PressedEscapeInNameField: ($) => $.evolve({ draft: Option.none() }).run(backToName)
   },
-  view: (h) => {
+  view: (h, model) => {
     const { track, row } = h.props
     // Only the heads in sight are in the list: each says where it is among all, and which track it is.
     const placed = {
@@ -163,42 +259,127 @@ export const HeadNoDeps = Html.component({
             .attr('data-hint', hint)
             .on('click', clicked)
             .children(does.charAt(0))
-        return h.li
-          .class('head')
-          .attrs(placed)
-          .attr('data-unheard', head.heard ? undefined : '')
-          .attr('data-chosen', head.chosen ? '' : undefined)
-          .style({ '--row': String(row), '--colour': head.colour })
-          .children(
-            h.div.class('head__line').children(
-              h.button
-                .class('head__name')
-                .attrs({ type: 'button', 'data-hint': nameHint(head) })
-                .attr('aria-current', head.chosen ? 'true' : undefined)
-                .on('click', HeadMessage.ClickedName({ track }))
-                .children(`${placeText(row)} ${head.name}`),
-              h.span
-                .class('head__buttons')
-                .children(
-                  toggle('Mute', head.mute, muteHint(head), HeadMessage.ClickedMute({ track, mute: !head.mute })),
-                  toggle('Solo', head.solo, soloHint(head), HeadMessage.ClickedSolo({ track }))
-                )
-            ),
-            h.div
-              .class('head__line head__sub')
+        const name = Option.match(model.draft, {
+          onNone: () =>
+            h.button
+              .ref(HeadName)
+              .class('head__name')
+              .attrs({ type: 'button', 'data-hint': nameHint(head) })
+              .attr('aria-current', head.chosen ? 'true' : undefined)
+              .on('click', HeadMessage.ClickedName({ track }))
+              .on('dblclick', HeadMessage.RequestedRename())
+              .children(`${placeText(row)} ${head.name}`),
+          onSome: (draft) =>
+            h.form
+              .class('head__form')
+              .on('submit', HeadMessage.SubmittedNameForm())
               .children(
-                h.span.class('head__instrument').children(Option.getOrElse(head.instrument, () => 'No instrument')),
-                h.span
-                  .class('head__mix num')
-                  .attr('data-hint', `${head.name}'s pan and volume, in the project`)
-                  .children(mixText(head))
+                h.span.class('head__place').children(placeText(row)),
+                NameField(h, draft, {
+                  typed: (draft) => HeadMessage.UpdatedNameField({ draft }),
+                  escaped: HeadMessage.PressedEscapeInNameField(),
+                  left: HeadMessage.BlurredNameField()
+                })
+                  .ref(HeadField)
+                  .class('head__rename')
+                  .attrs({
+                    'aria-label': "Track's name",
+                    'data-hint': "The track's name: Enter keeps it, Escape leaves the one it had"
+                  })
               )
-          )
+        })
+        // Its own tab stops are its name, ⋯, M and S: it takes the focus only from a click.
+        const body = h.div.class('head__body').attr('tabindex', '-1')
+        return Menu(h, {
+          key: 'menu',
+          props: { items: headItems, ...openAt(model.menu) },
+          onEmit: {
+            RequestedOpen: ({ triggerId }) => HeadMessage.RequestedOpenMenu({ at: askedAt(triggerId) }),
+            RequestedClose: () => HeadMessage.RequestedCloseMenu(),
+            Picked: ({ value }) =>
+              Match.value(value).pipe(
+                Match.when('rename', () => HeadMessage.RequestedRename()),
+                Match.when('delete', () => HeadMessage.PickedDelete()),
+                Match.orElse(() => undefined)
+              ),
+            Highlighted: () => undefined,
+            RequestedQuery: () => undefined,
+            Settled: () => undefined
+          },
+          view: (menu) =>
+            h.li
+              .class('head')
+              .attrs(placed)
+              .attr('data-unheard', head.heard ? undefined : '')
+              .attr('data-chosen', head.chosen ? '' : undefined)
+              .style({ '--row': String(row), '--colour': head.colour })
+              .children(
+                // While its name is typed over, a right click or a long press gives the field the browser's own
+                // menu, to cut and paste.
+                (Option.isSome(model.draft) ? body : menu.contextTrigger(body)).on('keydown', renameKey).children(
+                  h.div.class('head__line').children(
+                    name,
+                    h.span.class('head__buttons').children(
+                      menu
+                        .trigger({
+                          element: h.button
+                            .id(`more-${track}`)
+                            .class('head__btn head__more')
+                            .attrs({
+                              'aria-label': `More for ${head.name}`,
+                              'data-hint': `More: rename or delete ${head.name}`
+                            })
+                            .on('keydown', renameKey)
+                        })
+                        .children(Icon(h, Ellipsis)),
+                      toggle('Mute', head.mute, muteHint(head), HeadMessage.ClickedMute({ track, mute: !head.mute })),
+                      toggle('Solo', head.solo, soloHint(head), HeadMessage.ClickedSolo({ track }))
+                    )
+                  ),
+                  h.div
+                    .class('head__line head__sub')
+                    .children(
+                      h.span
+                        .class('head__instrument')
+                        .children(Option.getOrElse(head.instrument, () => 'No instrument')),
+                      h.span
+                        .class('head__mix num')
+                        .attr('data-hint', `${head.name}'s pan and volume, in the project`)
+                        .children(mixText(head))
+                    )
+                ),
+                menu.positioner(h.div.class('popup-menu-place')).children(
+                  menu.popup(h.div.class('popup-menu')).children(
+                    h.div.class('popup-menu__title').children(head.name),
+                    menu
+                      .item({
+                        element: h.div.class('popup-menu__item').attrs({
+                          'aria-keyshortcuts': 'F2',
+                          'data-hint': 'Rename the track: type over its name in the head'
+                        }),
+                        value: 'rename'
+                      })
+                      .children('Rename', MenuKey(h, 'F2')),
+                    menu.separator(h.div.class('popup-menu__line')),
+                    menu
+                      .item({
+                        element: h.div
+                          .class('popup-menu__item')
+                          .attr('data-hint', 'Delete the track and its clips; Undo brings them back'),
+                        value: 'delete'
+                      })
+                      .children('Delete')
+                  )
+                )
+              )
+        })
       }
     })
   }
 })
 
 export const Head = HeadNoDeps.pipe(
-  Component.provide(Layer.mergeAll(SetMute.layer, ToggleSolo.layer, ChooseTrack.layer))
+  Component.provide(
+    Layer.mergeAll(SetMute.layer, ToggleSolo.layer, ChooseTrack.layer, RenameTrack.layer, DeleteTrack.layer)
+  )
 )
