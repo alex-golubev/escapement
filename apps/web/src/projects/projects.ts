@@ -5,8 +5,10 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html, HtmlCommand } from 'effect/ui/html'
 import { AlertDialog, Menu } from 'effect/ui/kit'
 import { Ellipsis, Plus } from 'lucide'
-import { Icon } from '../components/icons'
 import { Box, BoxAlarm, Stage } from '../components/box'
+import { Icon } from '../components/icons'
+import { CheckWindowFocus, NameField } from '../components/name-field'
+import { askedAt, MenuAt, openAt } from '../components/popup-menu'
 import { ListProjects } from '../queries/list-projects'
 import { projectHref } from '../services/address'
 import { type ListedProject, listedBy, listNew, ProjectLists } from '../services/project-list'
@@ -28,10 +30,6 @@ const refusals: Record<Write, string> = {
 export const listUnavailable = "The list of projects didn't load: this browser's storage refused or didn't answer."
 
 const Named = Schema.Struct({ id: storedId, name: Schema.String })
-
-/** Where a row's menu opened: under ⋯, or where the row was right-clicked. */
-const MenuAt = Schema.Literals(['more', 'pointer'])
-type MenuAt = typeof MenuAt.Type
 
 export const ProjectsMessage = UiSchema.TaggedEnum({
   ClickedNewProject: {},
@@ -159,15 +157,7 @@ const ProjectsModel = Schema.Struct({
 
 type ProjectsModel = typeof ProjectsModel.Type
 
-const NameField = Html.ref('NameField', 'input')
-
-/** As long as a name gets, as every name typed in the app. */
-const nameLength = 80
-
-/** Whether the page's window holds the focus. */
-export const CheckWindowFocus = Command.make('projects/CheckWindowFocus', {}, () =>
-  Effect.sync(() => ProjectsMessage.CheckedWindowFocus({ focused: document.hasFocus() }))
-)
+const RowField = Html.ref('RowField', 'input')
 
 /** A row's name, the way into its project. */
 const RowLink = Html.ref('RowLink', 'a')
@@ -205,12 +195,6 @@ const unavailable = AsyncResult.match({
   onSuccess: () => false
 })
 
-/** Under ⋯, the menu's right edge on the button's; at the pointer, the menu places itself. */
-const placements: Record<MenuAt, { readonly align?: 'end'; readonly sideOffset?: number }> = {
-  more: { align: 'end', sideOffset: 2 },
-  pointer: {}
-}
-
 const rowItems = [
   { value: 'open', label: 'Open in new tab' },
   { value: 'rename', label: 'Rename' },
@@ -234,18 +218,15 @@ const Row = ProjectsDef.fragment((h, project: ListedProject, model: ProjectsMode
     key: id,
     props: {
       items: rowItems,
-      ...Option.match(
-        Option.filter(model.menu, (menu) => menu.id === id),
-        { onNone: () => ({ open: false }), onSome: ({ at }) => ({ open: true, ...placements[at] }) }
+      ...openAt(
+        Option.map(
+          Option.filter(model.menu, (menu) => menu.id === id),
+          ({ at }) => at
+        )
       )
     },
     onEmit: {
-      // Only ⋯ has an ID of its own.
-      RequestedOpen: ({ triggerId }) =>
-        ProjectsMessage.RequestedOpenRowMenu({
-          id,
-          at: Option.match(Option.fromNullishOr(triggerId), { onNone: () => 'pointer', onSome: () => 'more' })
-        }),
+      RequestedOpen: ({ triggerId }) => ProjectsMessage.RequestedOpenRowMenu({ id, at: askedAt(triggerId) }),
       RequestedClose: () => ProjectsMessage.RequestedCloseRowMenu({ id }),
       Picked: ({ value }) =>
         Match.value(value).pipe(
@@ -278,27 +259,14 @@ const Row = ProjectsDef.fragment((h, project: ListedProject, model: ProjectsMode
                     .class('project-row__open')
                     .on('submit', ProjectsMessage.SubmittedNameForm())
                     .children(
-                      h.input
-                        .ref(NameField)
+                      NameField(h, draft, {
+                        typed: (draft) => ProjectsMessage.UpdatedNameField({ draft }),
+                        escaped: ProjectsMessage.PressedEscapeInNameField(),
+                        left: ProjectsMessage.BlurredNameField()
+                      })
+                        .ref(RowField)
                         .class('project-row__field')
-                        .attrs({
-                          'aria-label': 'Name',
-                          autocomplete: 'off',
-                          spellcheck: 'false',
-                          maxlength: `${nameLength}`
-                        })
-                        .value(draft)
-                        .on('input', ({ value }) => ProjectsMessage.UpdatedNameField({ draft: value }))
-                        .on(
-                          'keydown',
-                          // Escape that ends an input method's composing only drops what it composed.
-                          ({ key, composing }) =>
-                            key === 'Escape' && !composing ? ProjectsMessage.PressedEscapeInNameField() : undefined,
-                          { preventDefault: true }
-                        )
-                        // The browser's own menu, to cut and paste: the row's would take the focus and keep the name.
-                        .on('contextmenu', () => undefined)
-                        .on('blur', ProjectsMessage.BlurredNameField()),
+                        .attr('aria-label', 'Name'),
                       opened
                     )
               }
@@ -381,8 +349,8 @@ export const ProjectsNoDeps = ProjectsDef.make({
     RequestedCloseRowMenu: ($, { id }) => $.evolve({ menu: Option.filter($.model.menu, (menu) => menu.id !== id) }),
     RequestedRename: ($, { id, name }) =>
       $.evolve({ renaming: Option.some({ id, name, draft: name }) })
-        .run(HtmlCommand.Focus.make({ ref: NameField }).pipe(Command.asNoop))
-        .run(HtmlCommand.Select.make({ ref: NameField }).pipe(Command.asNoop)),
+        .run(HtmlCommand.Focus.make({ ref: RowField }).pipe(Command.asNoop))
+        .run(HtmlCommand.Select.make({ ref: RowField }).pipe(Command.asNoop)),
     PickedDelete: ($, { id, name }) => $.evolve({ asking: Option.some({ id, name }) }),
     UpdatedNameField: ($, { draft }) =>
       $.evolve({ renaming: Option.map($.model.renaming, (renaming) => ({ ...renaming, draft })) }),
@@ -391,7 +359,8 @@ export const ProjectsNoDeps = ProjectsDef.make({
         onNone: () => $.model,
         onSome: ({ id }) => named($, message).run(backToRow(id))
       }),
-    BlurredNameField: ($) => $.run(CheckWindowFocus.make()),
+    BlurredNameField: ($) =>
+      $.run(CheckWindowFocus.make().pipe(Command.map((focused) => ProjectsMessage.CheckedWindowFocus({ focused })))),
     // Leaving the field for another place on the page keeps what was typed, as Enter does, and the focus stays where it
     // went; leaving it for another window keeps the field, to come back to.
     CheckedWindowFocus: ($, message) => (message.focused ? named($, message) : $.model),
