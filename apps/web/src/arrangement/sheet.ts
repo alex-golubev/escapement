@@ -1,4 +1,4 @@
-import { Id } from '@escapement/model'
+import { Id, storedId } from '@escapement/model'
 import { Effect, MutableRef, Option, Queue, Schema, Stream } from 'effect'
 import { Mount, UiSchema } from 'effect/ui'
 
@@ -135,23 +135,51 @@ export const SheetScroll = Mount.makeStream(
     )
 )
 
-/** The track whose head in `list` has the focus; none past the list. */
-const focusedIn = (list: HTMLElement) =>
-  Option.map(
-    Option.flatMapNullishOr(
-      Option.filter(Option.fromNullishOr(list.ownerDocument.activeElement), (active) => list.contains(active)),
-      (active) => active.closest('[data-track]')?.getAttribute('data-track')
-    ),
-    Id
+/** The head with the focus: its track, and its row, from 0, as it was drawn last. */
+export const Holder = Schema.Struct({ track: storedId, row: Schema.Int })
+export type Holder = typeof Holder.Type
+
+const sameHolder = Schema.toEquivalence(Schema.Option(Holder))
+
+/** Whether `row` is drawn as one by the head with the focus, on row `at`. */
+export const byFocus = (at: Option.Option<number>, row: number) => Option.exists(at, (at) => Math.abs(row - at) <= 1)
+
+/** The head in `heads` that has the focus; none past the heads. */
+const headWithFocus = (heads: HTMLElement) =>
+  Option.flatMapNullishOr(
+    Option.filter(Option.fromNullishOr(heads.ownerDocument.activeElement), (active) => heads.contains(active)),
+    (active) => active.closest<HTMLElement>('[data-track]')
   )
 
-/** Each time the heads in `list` come and go. */
-const headsChanged = (list: HTMLElement) =>
+/** Where it stands among all, from 1. */
+const placeOf = (head: Element) => Number(head.getAttribute('aria-posinset'))
+
+const holderOf = (head: Element) =>
+  Option.map(
+    Option.fromNullishOr(head.getAttribute('data-track')),
+    (track): Holder => ({ track: Id(track), row: placeOf(head) - 1 })
+  )
+
+/** Whether the focus fell out of the page: nothing has it, as when what had it was taken away. */
+const fellOut = ({ activeElement, body }: Document) => activeElement === null || activeElement === body
+
+/** Where the focus goes from `gone`, taken away with it: the head now in its place, else the one above, else + Track. */
+const heirOf = (heads: HTMLElement, gone: Element) =>
+  Option.firstSomeOf(
+    [
+      `[aria-posinset="${placeOf(gone)}"] button`,
+      `[aria-posinset="${placeOf(gone) - 1}"] button`,
+      '.heads__add button'
+    ].map((selector) => Option.fromNullishOr(heads.querySelector<HTMLElement>(selector)))
+  )
+
+/** Each time the heads in `heads` come and go, or what is in them, or move to another row. */
+const headsChanged = (heads: HTMLElement) =>
   Stream.callback<void>((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {
         const observer = new MutationObserver(() => Queue.offerUnsafe(queue, undefined))
-        observer.observe(list, { childList: true })
+        observer.observe(heads, { childList: true, subtree: true, attributeFilter: ['aria-posinset'] })
         return observer
       }),
       (observer) => Effect.sync(() => observer.disconnect())
@@ -159,17 +187,31 @@ const headsChanged = (list: HTMLElement) =>
   )
 
 /**
- * The track whose head in `list` has the focus, as it moves; none once it is past the list. Read once the focus stands:
- * it leaves one element before it reaches the next, and stays where it was as the window loses it. A head taken away
- * with the focus in it takes it with no word: read again as the heads change.
+ * The head in `heads` with the focus, as it moves; none once the focus is past them. Read once the focus stands: it
+ * leaves one element before it reaches the next, and stays where it was as the window loses it. A head taken away with
+ * the focus in it may take it with no word: read again as the heads change. Its focus goes on to its heir, not to the
+ * page, so the keys carry on from where they were; the heads by the one with the focus are drawn for that.
  */
-export const HeadFocus = Mount.makeStream('HeadFocus', {}, (list: HTMLElement) =>
-  Stream.mergeAll(
-    [Stream.fromEventListener(list, 'focusin'), Stream.fromEventListener(list, 'focusout'), headsChanged(list)],
+export const headFocusIn = (heads: HTMLElement) => {
+  const held = MutableRef.make(Option.none<HTMLElement>())
+  const read = () => {
+    const heir = Option.flatMap(
+      Option.filter(MutableRef.get(held), (head) => !head.isConnected && fellOut(heads.ownerDocument)),
+      (gone) => heirOf(heads, gone)
+    )
+    if (Option.isSome(heir)) heir.value.focus({ preventScroll: true })
+    const now = headWithFocus(heads)
+    MutableRef.set(held, now)
+    return Option.flatMap(now, holderOf)
+  }
+  return Stream.mergeAll(
+    [Stream.fromEventListener(heads, 'focusin'), Stream.fromEventListener(heads, 'focusout'), headsChanged(heads)],
     { concurrency: 'unbounded' }
   ).pipe(
     Stream.debounce('1 millis'),
-    Stream.map(() => focusedIn(list)),
-    Stream.changes
+    Stream.mapEffect(() => Effect.sync(read)),
+    Stream.changesWith(sameHolder)
   )
-)
+}
+
+export const HeadFocus = Mount.makeStream('HeadFocus', {}, headFocusIn)
