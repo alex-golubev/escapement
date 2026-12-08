@@ -43,6 +43,20 @@
   border-bottom-color: transparent;
 }
 
+/* The track's name, as long as the line has room for. */
+.panel__name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--t-hi);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-overflow: ellipsis;
+}
+
+.panel__sep {
+  color: var(--line);
+}
+
 .panel__what {
   color: var(--t-lo);
 }

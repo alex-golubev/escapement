@@ -31,6 +31,7 @@ import {
 } from '../../src/arrangement/arrangement'
 import { Head, mixText } from '../../src/arrangement/head'
 import { HeadFocus, SheetEvent, SheetScroll } from '../../src/arrangement/sheet'
+import { Panel } from '../../src/panel/panel'
 import { DomainOps } from '../../src/services/domain-ops'
 import { EngineState } from '../../src/services/engine-host'
 import { ProjectSession } from '../../src/services/session'
@@ -74,7 +75,29 @@ const drawn = (core: Core) =>
       }))
     const hint = (row: number, label: 'Mute' | 'Solo') => button(row, label)?.getAttribute('data-hint')
     const named = (row: number, label: 'Mute' | 'Solo') => button(row, label)?.getAttribute('aria-label')
-    return { ...frames, region, at, heads, none, add, press, listened, hint, named }
+    const name = (row: number) =>
+      element.querySelectorAll('ol[aria-label="Tracks"] > .head')[row]?.querySelector('.head__name')
+    const choose = (row: number) => name(row)?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    /** Each head, chosen or not, as it looks and as its name says. */
+    const chosen = () =>
+      Array.from(element.querySelectorAll('ol[aria-label="Tracks"] > .head'), (head) => ({
+        lighter: head.hasAttribute('data-chosen'),
+        current: head.querySelector('.head__name')?.getAttribute('aria-current') ?? undefined
+      }))
+    const nameHint = (row: number) => name(row)?.getAttribute('data-hint')
+    return { ...frames, region, at, heads, none, add, press, listened, hint, named, choose, chosen, nameHint }
+  })
+
+/** The panel on the page, reading `core`: its name and what its line says. */
+const panelOf = (core: Core) =>
+  Effect.gen(function* () {
+    const element = yield* container
+    yield* BrowserHost.mountEffect(Panel, {}, element).pipe(withCore(core))
+    yield* until(() => element.querySelector('section') !== null)
+    return () => {
+      const panel = element.querySelector('section')
+      return { name: panel?.getAttribute('aria-label'), line: panel?.querySelector('.panel__line')?.textContent }
+    }
   })
 
 /** The IDs of the tracks in the document. */
@@ -232,6 +255,53 @@ describe('the Arrangement', () => {
         press(1, 'Solo')
         yield* until(() => listened()[1]?.solo === 'false')
         expect(listened()).toEqual([as(false, true, true), as(false, false, false)])
+      }).pipe(Effect.scoped)
+  )
+
+  it.live(
+    "a click on a track's name chooses it on this page, its head lighter, the panel naming it; + Track chooses the track it adds; undo leaves the choice, and a track gone is chosen no more",
+    () =>
+      Effect.gen(function* () {
+        const core = yield* sessionCore((doc, by) => {
+          const [bass, keys] = [addTrack(doc, by), addTrack(doc, by)].map(Option.getOrThrow)
+          renameTrack(doc, by, bass, 'Bass')
+          renameTrack(doc, by, keys, 'Keys')
+        })
+        const { chosen, choose, nameHint, add } = yield* drawn(core)
+        const panel = yield* panelOf(core)
+        const none = { lighter: false, current: undefined }
+        const one = { lighter: true, current: 'true' }
+        yield* until(() => chosen().length === 2)
+        expect(chosen()).toEqual([none, none])
+        expect(panel()).toEqual({ name: 'Nothing chosen', line: 'Nothing chosen' })
+        expect(nameHint(0)).toBe('Bass: click to show it in the panel')
+
+        // The heads and the panel are drawn apart: each is waited for.
+        choose(1)
+        yield* until(() => chosen()[1]?.lighter === true)
+        expect(chosen()).toEqual([none, one])
+        yield* until(() => panel().name === 'Keys')
+        expect(panel()).toEqual({ name: 'Keys', line: 'Keys|Devices' })
+        choose(0)
+        yield* until(() => panel().name === 'Bass')
+        yield* until(() => chosen()[0]?.lighter === true)
+        expect(chosen()).toEqual([one, none])
+        const { undo, redo } = Context.get(core, DomainOps)
+        expect(undo()).toBe(false)
+
+        add()
+        yield* until(() => panel().name === 'Synth')
+        yield* until(() => chosen()[2]?.lighter === true)
+        expect(chosen()).toEqual([none, none, one])
+        // Undo takes the track away, not the choice: it is back with the track.
+        expect(undo()).toBe(true)
+        yield* until(() => panel().name === 'Nothing chosen')
+        yield* until(() => chosen().length === 2)
+        expect(chosen()).toEqual([none, none])
+        expect(redo()).toBe(true)
+        yield* until(() => panel().name === 'Synth')
+        yield* until(() => chosen()[2]?.lighter === true)
+        expect(chosen()).toEqual([none, none, one])
       }).pipe(Effect.scoped)
   )
 

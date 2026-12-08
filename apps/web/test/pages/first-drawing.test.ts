@@ -6,7 +6,7 @@ import { BrowserHost, HtmlScheduler } from 'effect/ui/html'
 import { Panel } from '../../src/panel/panel'
 import { ProjectView } from '../../src/services/project-view'
 import { Tempo } from '../../src/transport/tempo'
-import { tempoCore, viewCore, withCore } from '../core'
+import { sessionCore, tempoCore, withCore } from '../core'
 import { container, until } from '../frames'
 
 /**
@@ -48,7 +48,7 @@ const drawnValues = <R>(
 describe("what the page draws first is the core's", () => {
   it.live('the panel as high as the view has it', () =>
     Effect.gen(function* () {
-      const core = yield* viewCore
+      const core = yield* sessionCore()
       Context.get(core, ProjectView).resized(62.5, false)
       const shares = yield* drawnValues(
         (room) => BrowserHost.mountEffect(Panel, {}, room).pipe(withCore(core)),
