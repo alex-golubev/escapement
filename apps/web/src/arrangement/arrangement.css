@@ -391,6 +391,11 @@
   color: var(--t-mid);
 }
 
+/* Chosen: a calm frame, as the focus; heard or not. */
+.clip[data-chosen] .clip__box {
+  border-color: var(--focus);
+}
+
 /* With no track yet, over the lanes: what to do first. */
 .arrangement__none {
   position: absolute;

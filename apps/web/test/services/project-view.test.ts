@@ -101,6 +101,39 @@ it.effect('what is shown below, deleted, leaves nothing there; back with an undo
   }).pipe(inRegistry)
 )
 
+it.effect(
+  "a clip chosen is this page's, apart from what is shown below; gone, it is chosen no more, back with an undo, it is again; opened again, none is",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* memory
+      const { doc, kick, clip } = twoTracks()
+      const registry = yield* AtomRegistry.AtomRegistry
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const { view, shown } = yield* viewIn(store, doc)
+          const ops = yield* editorOf(doc, writer)
+          const chosen = () => registry.get(view.chosenClip)
+          expect(chosen()).toEqual(Option.none())
+          view.chooseClip(Option.some(clip))
+          expect([chosen(), shown().below]).toEqual([Option.some(clip), Option.none()])
+          ops.eraseClips([clip])
+          expect(chosen()).toEqual(Option.none())
+          ops.undo()
+          expect(chosen()).toEqual(Option.some(clip))
+          ops.deleteTrack(kick)
+          expect(chosen()).toEqual(Option.none())
+          ops.undo()
+          view.chooseClip(Option.none())
+          expect(chosen()).toEqual(Option.none())
+          view.chooseClip(Option.some(clip))
+          yield* Effect.yieldNow
+        })
+      )
+      const { view } = yield* viewIn(store, doc)
+      expect(registry.get(view.chosenClip)).toEqual(Option.none())
+    }).pipe(inRegistry)
+)
+
 it.effect('each change is kept for the project: opened again, it is shown as it was left', () =>
   Effect.gen(function* () {
     const store = yield* memory

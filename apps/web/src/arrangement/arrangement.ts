@@ -2,7 +2,7 @@ import { Tick, ticksPerQuarter } from '@escapement/engine-description'
 import { arrangementEnd, barTicks, storedId } from '@escapement/model'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { Command, Component, Mount, UiSchema } from 'effect/ui'
-import { Html } from 'effect/ui/html'
+import { Html, HtmlSubscription } from 'effect/ui/html'
 import { Plus } from 'lucide'
 import { setStyleVar } from '../components/frame-writes'
 import { frameMount, heardOf } from '../components/frames'
@@ -42,6 +42,11 @@ export const EndShared = coreShared(
   (core, get) => arrangementEnd(get(core(ProjectSession).project.arrangementClips)) / barTicks
 )
 
+/** The clip chosen on this page, if one is. */
+export const ChosenClipShared = coreShared('ChosenClip', Schema.Option(storedId), (core, get) =>
+  get(core(ProjectView).chosenClip)
+)
+
 /** How far the Arrangement is scrolled, down in tracks and across in bars. */
 export const ScrolledToShared = coreShared('ScrolledTo', Place, (core, get) => {
   const { down, across } = core(ProjectView).arrangementScroll
@@ -78,20 +83,32 @@ export class AddTrack extends Command.Service<AddTrack>()('arrangement/AddTrack'
 }
 
 /**
- * A clip from the start of the bar, from 0, as long as a new one with no notes is: a bar. A step of undo; none past the
- * end of time.
+ * A clip from the start of the bar, from 0, as long as a new one with no notes is: a bar. Chosen: a step of undo, as
+ * the choice isn't. None past the end of time.
  */
 export class AddClip extends Command.Service<AddClip>()('arrangement/AddClip', { args: LaneSpot.fields }) {
   static readonly layer = this.toLayer(
     Effect.map(
-      DomainOps,
-      (ops) =>
+      Effect.all([DomainOps, ProjectView]),
+      ([ops, view]) =>
         ({ track, bar }) =>
           logged(
-            Effect.asVoid(
-              Effect.sync(() => Option.map(Tick.option(bar * barTicks), (tick) => ops.addClip({ track, tick })))
+            Effect.sync(() =>
+              view.chooseClip(Option.flatMap(Tick.option(bar * barTicks), (tick) => ops.addClip({ track, tick })))
             )
           )
+    )
+  )
+}
+
+/** The clip erased: a step of undo, which brings it back, chosen if it was. */
+export class EraseClip extends Command.Service<EraseClip>()('arrangement/EraseClip', { args: { clip: storedId } }) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      DomainOps,
+      (ops) =>
+        ({ clip }) =>
+          logged(Effect.asVoid(Effect.sync(() => ops.eraseClips([clip]))))
     )
   )
 }
@@ -106,6 +123,7 @@ const unseen: Sight = {
 export const ArrangementMessage = UiSchema.TaggedEnum({
   ClickedAddTrack: {},
   DoubleClickedLane: { spot: LaneSpot },
+  PressedErase: {},
   Scrolled: { event: SheetEvent },
   Focused: { focused: Schema.Option(Holder) }
 })
@@ -113,21 +131,23 @@ export const ArrangementMessage = UiSchema.TaggedEnum({
 /**
  * The tracks' heads on the left, a row each, + Track under them; their lanes with their clips, the bars along the
  * ruler and down the lanes, and the playhead across them, drawn every frame. A double click on a lane adds a clip
- * there. The lanes scroll down under the ruler and across under the heads, as far as the view keeps, to `roomBars` past
- * the arrangement's end. Only the rows in sight are drawn, and three each way, and the head with the focus wherever it
- * is, and those by it; of their bars, only the pieces in sight, and one each way.
+ * there, chosen; Delete or Backspace erases the chosen one. The lanes scroll down under the ruler and across under the
+ * heads, as far as the view keeps, to `roomBars` past the arrangement's end. Only the rows in sight are drawn, and
+ * three each way, and the head with the focus wherever it is, and those by it; of their bars, only the pieces in sight,
+ * and one each way.
  */
 export const ArrangementNoDeps = Html.component({
   name: 'Arrangement',
   /** What of the sheet is in sight; the head with the focus. */
   model: Schema.Struct({ sight: Sight, focused: Schema.Option(Holder) }),
   message: ArrangementMessage,
-  reads: { tracks: TrackIdsShared, place: ScrolledToShared, end: EndShared }
+  reads: { tracks: TrackIdsShared, place: ScrolledToShared, end: EndShared, chosen: ChosenClipShared }
 }).make({
   init: () => ({ sight: unseen, focused: Option.none() }),
   update: {
     ClickedAddTrack: ($) => $.run(AddTrack.make()),
     DoubleClickedLane: ($, { spot }) => $.run(AddClip.make(spot)),
+    PressedErase: ($) => $.run(...Option.toArray(Option.map($.reads.chosen, (clip) => EraseClip.make({ clip })))),
     Scrolled: ($, { event }) =>
       SheetEvent.match(event, {
         Sighted: ({ sight }) => $.evolve({ sight }),
@@ -202,7 +222,7 @@ export const ArrangementNoDeps = Html.component({
                 ),
               h.div
                 .class('lanes')
-                // A screen reader hears of clips once they can be chosen.
+                // A screen reader hears of clips once the keys reach them.
                 .attr('aria-hidden', 'true')
                 .onMount(LaneSpots().pipe(Mount.map((spot) => ArrangementMessage.DoubleClickedLane({ spot }))))
                 .children(
@@ -215,9 +235,16 @@ export const ArrangementNoDeps = Html.component({
           ),
         tracks.length === 0 ? h.p.class('arrangement__none').children('No tracks yet: + Track adds one') : null
       )
-  }
+  },
+  // Outside text and menus: there, the keys are theirs.
+  subscriptions: () => [
+    HtmlSubscription.shortcuts([
+      { key: 'Delete', shift: false, message: ArrangementMessage.PressedErase() },
+      { key: 'Backspace', shift: false, message: ArrangementMessage.PressedErase() }
+    ])
+  ]
 })
 
 export const Arrangement = ArrangementNoDeps.pipe(
-  Component.provide(Layer.mergeAll(AddTrack.layer, AddClip.layer, ScrollTo.layer))
+  Component.provide(Layer.mergeAll(AddTrack.layer, AddClip.layer, EraseClip.layer, ScrollTo.layer))
 )

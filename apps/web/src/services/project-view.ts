@@ -17,6 +17,12 @@ export interface ProjectView {
   readonly hasNotesBelow: (track: Id) => Atom.Atom<boolean>
   /** The clip whose notes the panel shows. */
   readonly clip: Atom.Atom<Option.Option<Id>>
+  /**
+   * The clip chosen on the sheet, what a key acts on: this page's alone, not kept with the view. A clip gone is chosen
+   * no more; back with an undo, it is again.
+   */
+  readonly chosenClip: Atom.Atom<Option.Option<Id>>
+  readonly chooseClip: (clip: Option.Option<Id>) => void
   readonly turnTo: (centre: Centre) => void
   /**
    * The track shown in the panel, as a click on its name does, and + for the track it adds: folded, the panel's line
@@ -98,6 +104,10 @@ export const projectViewOf = Effect.fnUntraced(function* (store: ViewStore, proj
       Shown.match(shown, { Track: ({ track }) => Option.some(track), Notes: () => get(clipTrack) })
     )
   ).pipe(Atom.keepAlive)
+  const clipChosen = Atom.make(Option.none<Id>()).pipe(Atom.keepAlive)
+  const chosenClip = byContent((get) =>
+    Option.filter(get(clipChosen), (id) => Option.isSome(get(project.clip(id))))
+  ).pipe(Atom.keepAlive)
   const placing = (place: (panel: PanelHeight) => PanelHeight) =>
     registry.update(state, (view) => ({ ...view, panel: place(view.panel) }))
   const view: ProjectView = {
@@ -107,6 +117,8 @@ export const projectViewOf = Effect.fnUntraced(function* (store: ViewStore, proj
     isChosen: Atom.family((id: Id) => byContent((get) => Option.contains(get(track), id))),
     hasNotesBelow: Atom.family((id: Id) => byContent((get) => Option.contains(get(clipTrack), id))),
     clip,
+    chosenClip,
+    chooseClip: (id) => registry.set(clipChosen, id),
     turnTo: (centre) => registry.update(state, (view) => ({ ...view, centre })),
     show: (id) =>
       registry.update(state, (view) => ({ ...view, below: Option.some(Shown.cases.Track.make({ track: id })) })),
