@@ -356,9 +356,13 @@ layer(portsLayer.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: tru
     Effect.gen(function* () {
       const kept = yield* Kept
       const play = yield* HtmlPlay.make(Projects, {})
+      const menuOpeners = play.expect(Locator.attr('data-menu-context'))
       yield* play.keydown(linkTo(night), 'F2')
+      // Its name typed over, the row opens no menu at a right click or a long press: the field has the browser's own.
+      yield* menuOpeners.toHaveCount(1)
       yield* play.type(nameField, 'Night ride')
       yield* play.submit(nameField)
+      yield* menuOpeners.toHaveCount(2)
       expect(yield* names).toEqual(['Night ride', sketch.name])
       yield* play.expect(linkTo({ ...night, name: 'Night ride' })).toBeFocused()
       yield* play.fire(linkTo(sketch), 'contextmenu', { x: 10, y: 10, pointerType: 'mouse' })
