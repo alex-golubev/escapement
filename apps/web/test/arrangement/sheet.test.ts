@@ -1,6 +1,8 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from '@effect/vitest'
-import { Option } from 'effect'
-import { hasRow, rowsInSight } from '../../src/arrangement/sheet'
+import { Id } from '@escapement/model'
+import { Effect, Option, Queue, Stream } from 'effect'
+import { type Holder, hasRow, headFocusIn, rowsInSight } from '../../src/arrangement/sheet'
 
 describe('rowsInSight', () => {
   it('the rows in sight and three each way, from the first, as whole rows', () => {
@@ -33,4 +35,30 @@ describe('hasRow', () => {
     expect([1, 2, 3, 4].map((row) => hasRow(rows, row))).toEqual([false, true, true, false])
     expect([0, 499].map((row) => hasRow({ from: 0, to: Option.none() }, row))).toEqual([true, true])
   })
+})
+
+describe('headFocusIn', () => {
+  it.live('tells the head with the focus and its row, and again as the head moves to another row', () =>
+    Effect.gen(function* () {
+      const heads = document.createElement('div')
+      heads.innerHTML = [
+        '<ol>',
+        '<li data-track="a" aria-posinset="1"><button>a</button></li>',
+        '<li data-track="b" aria-posinset="2"><button>b</button></li>',
+        '</ol>'
+      ].join('')
+      document.body.append(heads)
+      yield* Effect.addFinalizer(() => Effect.sync(() => heads.remove()))
+      const told = yield* Queue.unbounded<Option.Option<Holder>>()
+      yield* Effect.forkScoped(Stream.runForEach(headFocusIn(heads), (holder) => Queue.offer(told, holder)))
+      // Listening before the focus moves.
+      yield* Effect.sleep('10 millis')
+      const next = Queue.take(told).pipe(Effect.timeout('1 second'))
+      heads.querySelector<HTMLElement>('[data-track="b"] button')?.focus()
+      expect(yield* next).toEqual(Option.some({ track: Id('b'), row: 1 }))
+      // The tracks above it gone, out of sight: no head comes or goes, its own place changes.
+      heads.querySelector('[data-track="b"]')?.setAttribute('aria-posinset', '1')
+      expect(yield* next).toEqual(Option.some({ track: Id('b'), row: 0 }))
+    }).pipe(Effect.scoped)
+  )
 })

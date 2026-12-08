@@ -14,7 +14,7 @@ import {
 } from '@escapement/model'
 import { Context, Effect, Option } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
-import { Component, Mount } from 'effect/ui'
+import { Component, MessageLog, Mount } from 'effect/ui'
 import { BrowserHost } from 'effect/ui/html'
 import { HtmlScene } from 'effect/ui/html/testing'
 import { Scene, Story } from 'effect/ui/testing'
@@ -30,7 +30,7 @@ import {
   TrackIdsShared
 } from '../../src/arrangement/arrangement'
 import { Head, mixText } from '../../src/arrangement/head'
-import { HeadFocus, SheetEvent, SheetScroll } from '../../src/arrangement/sheet'
+import { HeadFocus, type Holder, SheetEvent, SheetScroll } from '../../src/arrangement/sheet'
 import { Panel } from '../../src/panel/panel'
 import { DomainOps } from '../../src/services/domain-ops'
 import { EngineState } from '../../src/services/engine-host'
@@ -40,12 +40,19 @@ import { container, frameOf, heardAt, testFrames, until } from '../frames'
 
 type Core = Effect.Success<ReturnType<typeof sessionCore>>
 
-/** The Arrangement on the page, reading `core`, its playhead drawn from frames the test reads to it. */
+/**
+ * The Arrangement on the page, reading `core`, its playhead drawn from frames the test reads to it; the head it was told
+ * has the focus.
+ */
 const drawn = (core: Core) =>
   Effect.gen(function* () {
     const frames = testFrames()
     const element = yield* container
-    yield* BrowserHost.mountEffect(Arrangement.pipe(Component.provide(frames.layer)), {}, element).pipe(withCore(core))
+    const log = MessageLog.makeMemory({ size: 10_000 })
+    yield* BrowserHost.mountEffect(Arrangement.pipe(Component.provide(frames.layer)), {}, element).pipe(
+      withCore(core),
+      Effect.provideService(MessageLog.MessageLog, log)
+    )
     yield* until(() => frames.drawing.mock.calls.length === 1)
     const region = () => element.querySelector<HTMLElement>('section[aria-label="Arrangement"]')
     const at = () => element.querySelector<HTMLElement>('.playhead')?.style.getPropertyValue('--at')
@@ -61,7 +68,8 @@ const drawn = (core: Core) =>
         mix: text(head, '.head__mix')
       }))
     const none = () => element.querySelector('.arrangement__none')?.textContent
-    const add = () => element.querySelector<HTMLButtonElement>('button[aria-label="Add a track"]')?.click()
+    const addButton = () => element.querySelector<HTMLButtonElement>('button[aria-label="Add a track"]')
+    const add = () => addButton()?.click()
     const button = (row: number, label: 'Mute' | 'Solo') =>
       element.querySelectorAll('ol[aria-label="Tracks"] > .head')[row]?.querySelector(`button[aria-label^="${label} "]`)
     const press = (row: number, label: 'Mute' | 'Solo') =>
@@ -76,7 +84,7 @@ const drawn = (core: Core) =>
     const hint = (row: number, label: 'Mute' | 'Solo') => button(row, label)?.getAttribute('data-hint')
     const named = (row: number, label: 'Mute' | 'Solo') => button(row, label)?.getAttribute('aria-label')
     const name = (row: number) =>
-      element.querySelectorAll('ol[aria-label="Tracks"] > .head')[row]?.querySelector('.head__name')
+      element.querySelectorAll('ol[aria-label="Tracks"] > .head')[row]?.querySelector<HTMLElement>('.head__name')
     const choose = (row: number) => name(row)?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     /** Each head, chosen or not, as it looks and as its name says. */
     const chosen = () =>
@@ -85,7 +93,43 @@ const drawn = (core: Core) =>
         current: head.querySelector('.head__name')?.getAttribute('aria-current') ?? undefined
       }))
     const nameHint = (row: number) => name(row)?.getAttribute('data-hint')
-    return { ...frames, region, at, heads, none, add, press, listened, hint, named, choose, chosen, nameHint }
+    const trackAt = (row: number) =>
+      Id(element.querySelectorAll('ol[aria-label="Tracks"] > .head')[row]?.getAttribute('data-track') ?? '')
+    /** What has the focus, by its text. */
+    const focused = () => element.ownerDocument.activeElement?.textContent
+    /** The track whose head the Arrangement was told last has the focus. */
+    const held = () =>
+      Option.flatMap(
+        Option.fromUndefinedOr(
+          log
+            .entries()
+            .flatMap((entry) =>
+              entry._tag === 'Update' && ArrangementMessage.guards.Focused(entry.message) ? [entry.message.focused] : []
+            )
+            .at(-1)
+        ),
+        (focused) => Option.map(focused, ({ track }) => track)
+      )
+    return {
+      ...frames,
+      region,
+      at,
+      heads,
+      none,
+      add,
+      addButton,
+      press,
+      listened,
+      hint,
+      named,
+      choose,
+      chosen,
+      nameHint,
+      name,
+      trackAt,
+      focused,
+      held
+    }
   })
 
 /** The panel on the page, reading `core`: its name and what its line says. */
@@ -305,6 +349,41 @@ describe('the Arrangement', () => {
       }).pipe(Effect.scoped)
   )
 
+  it.live(
+    'a head taken away with the focus in it hands it on: to the head now in its place, else the one above, else + Track; a focus gone elsewhere stays',
+    () =>
+      Effect.gen(function* () {
+        const core = yield* sessionCore((doc, by) => {
+          const [bass, keys, pads] = [addTrack(doc, by), addTrack(doc, by), addTrack(doc, by)].map(Option.getOrThrow)
+          renameTrack(doc, by, bass, 'Bass')
+          renameTrack(doc, by, keys, 'Keys')
+          renameTrack(doc, by, pads, 'Pads')
+        })
+        const { heads, name, trackAt, focused, held, addButton } = yield* drawn(core)
+        yield* until(() => heads().length === 3)
+        const [bass, keys, pads] = [trackAt(0), trackAt(1), trackAt(2)]
+        const ops = Context.get(core, DomainOps)
+        name(1)?.focus()
+        yield* until(() => Option.contains(held(), keys))
+        ops.deleteTrack(keys)
+        yield* until(() => focused() === '02 Pads')
+        ops.deleteTrack(pads)
+        yield* until(() => focused() === '01 Bass')
+        ops.deleteTrack(bass)
+        yield* until(() => focused() === 'Track')
+
+        // Back, and gone again as the focus goes elsewhere, as a menu opened by a right click gives it back: it stays.
+        expect([ops.undo(), ops.undo()]).toEqual([true, true])
+        yield* until(() => heads().length === 2)
+        name(1)?.focus()
+        yield* until(() => Option.contains(held(), pads))
+        addButton()?.focus()
+        ops.deleteTrack(pads)
+        yield* until(() => Option.isNone(held()))
+        expect(focused()).toBe('Track')
+      }).pipe(Effect.scoped)
+  )
+
   it.live('with no track, a line says what to do, + Track on top; gone with the first track', () =>
     Effect.gen(function* () {
       const { heads, add, none, region } = yield* drawn(yield* sessionCore())
@@ -325,15 +404,15 @@ const ids = (count: number) => Array.from({ length: count }, (_, at) => Id(`trac
 
 /**
  * The heads drawn, by their key and props, of six tracks with the third and the fourth in sight: the sheet opened `down`
- * tracks, the focus in the head of `focused`.
+ * tracks, the focus in the head `focused`.
  */
-const headsDrawn = (down: number, focused: Option.Option<Id>) =>
+const headsDrawn = (down: number, focused: Option.Option<Holder>) =>
   Effect.map(HtmlScene.make(ArrangementNoDeps, {}), (s) => {
     s.shared(TrackIdsShared, ids(6))
       .shared(ScrolledDownShared, down)
       .given({ rows: { from: 2, to: Option.some(4) }, focused })
       .expectMount(SheetScroll({ down }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event }))))
-      .expectMount(HeadFocus().pipe(Mount.map((track) => ArrangementMessage.Focused({ track }))))
+      .expectMount(HeadFocus().pipe(Mount.map((focused) => ArrangementMessage.Focused({ focused }))))
       .expectMount(DrawPlayhead())
     return Scene.children(s.view, Head).map(({ key, props }) => ({ key, props }))
   })
@@ -352,8 +431,8 @@ describe('the sheet', () => {
       s.send(scrolled(SheetEvent.Stood({ down: 10.25 })))
         .expectExact(ScrollDown.make({ down: 10.25 }))
         .resolve(ScrollDown, Component.noop)
-        .send(ArrangementMessage.Focused({ track: Option.some(Id('track-2')) }))
-      expect(s.model.focused).toEqual(Option.some(Id('track-2')))
+        .send(ArrangementMessage.Focused({ focused: Option.some({ track: Id('track-2'), row: 2 }) }))
+      expect(s.model.focused).toEqual(Option.some({ track: Id('track-2'), row: 2 }))
     })
   )
 
@@ -363,19 +442,27 @@ describe('the sheet', () => {
     })
   )
 
-  it.effect('the head with the focus is drawn out of sight too, in its row; with no track of it, none', () =>
-    Effect.gen(function* () {
-      const drawn = yield* Effect.forEach(['track-5', 'track-0', 'gone'], (track) =>
-        headsDrawn(2, Option.some(Id(track)))
-      )
-      expect(drawn).toEqual(
-        [
-          [2, 3, 5],
-          [0, 2, 3],
-          [2, 3]
-        ].map((rows) => rows.map(drawnRow(6)))
-      )
-    })
+  it.effect(
+    'the head with the focus is drawn out of sight too, in its row now, and those by it; with its track gone, those by its row',
+    () =>
+      Effect.gen(function* () {
+        const drawn = yield* Effect.forEach(
+          [
+            { track: Id('track-5'), row: 5 },
+            // Moved up since it was told.
+            { track: Id('track-0'), row: 1 },
+            { track: Id('gone'), row: 5 }
+          ],
+          (focused) => headsDrawn(2, Option.some(focused))
+        )
+        expect(drawn).toEqual(
+          [
+            [2, 3, 4, 5],
+            [0, 1, 2, 3],
+            [2, 3, 4, 5]
+          ].map((rows) => rows.map(drawnRow(6)))
+        )
+      })
   )
 })
 
