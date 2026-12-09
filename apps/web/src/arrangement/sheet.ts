@@ -1,6 +1,7 @@
 import { Id, storedId } from '@escapement/model'
 import { Effect, Filter, MutableRef, Option, Queue, Record, Schema, Stream } from 'effect'
 import { Mount, UiSchema } from 'effect/ui'
+import { listen } from '../components/events'
 
 /** Rows drawn past those in sight, above and below: a quick scroll finds them there. */
 const overscan = 3
@@ -176,10 +177,7 @@ const sightsOf = (scroller: HTMLElement, start: Place) =>
     }
     return Effect.andThen(
       Effect.all([
-        Effect.acquireRelease(
-          Effect.sync(() => scroller.addEventListener('scroll', sighted, { passive: true })),
-          () => Effect.sync(() => scroller.removeEventListener('scroll', sighted))
-        ),
+        listen(scroller, 'scroll', sighted, { passive: true }),
         // The sheet in it grows with the rows' height and their number, and with its bars.
         Effect.acquireRelease(
           Effect.sync(() => {

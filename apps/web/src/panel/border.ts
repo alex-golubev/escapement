@@ -1,5 +1,6 @@
 import { Effect, Number, Option, Queue, Schema, Stream } from 'effect'
 import { Mount, UiSchema } from 'effect/ui'
+import { holdPointer, listen } from '../components/events'
 import type { PanelHeight } from '../services/view-store'
 
 const ArrowKey = Schema.Literals(['ArrowUp', 'ArrowDown'])
@@ -78,45 +79,29 @@ export const BorderInput = Mount.makeStream('BorderInput', {}, (border: HTMLElem
               top: panel.getBoundingClientRect().top
             }
           }
-          const listen = <K extends keyof HTMLElementEventMap>(
-            type: K,
-            listener: (event: HTMLElementEventMap[K]) => void
-          ) =>
-            Effect.acquireRelease(
-              Effect.sync(() => border.addEventListener(type, listener)),
-              () => Effect.sync(() => border.removeEventListener(type, listener))
-            )
           return Effect.all([
-            // Kept from the press: no text chosen on the way, and the focus where it was.
-            listen('pointerdown', (press) => {
-              if (press.button === 0) {
+            holdPointer(border, {
+              // Kept from the press: no text chosen on the way, and the focus where it was.
+              pressed: (press) => {
                 press.preventDefault()
-                border.setPointerCapture(press.pointerId)
                 const { share, top } = measured()
                 offer(BorderEvent.Pressed({ grab: share(press.clientY - top) }))
-              }
-            }),
-            listen('pointermove', ({ pointerId, buttons, clientY }) => {
-              if (!border.hasPointerCapture(pointerId)) return
-              // No button down: its release went where the page didn't hear it, as into a menu.
-              if (buttons === 0) {
-                border.releasePointerCapture(pointerId)
-                offer(BorderEvent.LetGo())
-              } else {
+              },
+              moved: ({ clientY }) => {
                 const { over, least } = measured()
                 offer(BorderEvent.Dragged({ at: over(clientY), least }))
-              }
+              },
+              letGo: () => offer(BorderEvent.LetGo())
             }),
-            listen('lostpointercapture', () => offer(BorderEvent.LetGo())),
             // With Alt, Ctrl or Cmd, the key is the browser's or the system's.
-            listen('keydown', (press) => {
+            listen(border, 'keydown', (press) => {
               const { key } = press
               if (isArrowKey(key) && !(press.altKey || press.ctrlKey || press.metaKey)) {
                 press.preventDefault()
                 offer(BorderEvent.Keyed({ key, least: measured().least }))
               }
             }),
-            listen('dblclick', () => offer(BorderEvent.DoubleClicked()))
+            listen(border, 'dblclick', () => offer(BorderEvent.DoubleClicked()))
           ])
         }
       }

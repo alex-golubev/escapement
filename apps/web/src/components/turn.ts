@@ -2,6 +2,7 @@ import { heldTarget } from '@escapement/model'
 import { Effect, Number, Option, Queue, Record, Schema, Stream } from 'effect'
 import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Turns } from '../services/turns'
+import { holdPointer, listen } from './events'
 import { logged } from './logged'
 
 /** How far a drag moves a control, and where the value lands. */
@@ -194,48 +195,31 @@ const turningKey = ({ key, altKey, ctrlKey, metaKey }: KeyboardEvent) =>
   Record.has(keyMoves, key) && !(altKey || ctrlKey || metaKey)
 
 /**
- * What a control's element tells of a turn, in the order it comes: a press of the main button captures its pointer, a
- * move tells only while a pointer holds it, and a key that turns it does nothing else. A pointer lets go as its capture
- * goes, or at a move with no button down, its release gone where the page didn't hear it.
+ * What a control's element tells of a turn, in the order it comes: a pointer holding it, and a key that turns it, which
+ * does nothing else.
  */
 export const TurnInput = Mount.makeStream('TurnInput', {}, (element: HTMLElement) =>
   Stream.callback<TurnEvent>((queue) => {
     const offer = (event: TurnEvent) => Queue.offerUnsafe(queue, event)
-    const listen = <K extends keyof HTMLElementEventMap>(type: K, listener: (event: HTMLElementEventMap[K]) => void) =>
-      Effect.acquireRelease(
-        Effect.sync(() => element.addEventListener(type, listener)),
-        () => Effect.sync(() => element.removeEventListener(type, listener))
-      )
     return Effect.all([
-      listen('pointerdown', ({ button, pointerId, clientY }) => {
-        if (button === 0) {
-          element.setPointerCapture(pointerId)
-          offer(TurnEvent.Pressed({ pointer: pointerId, y: clientY }))
-        }
+      holdPointer(element, {
+        pressed: ({ pointerId, clientY }) => offer(TurnEvent.Pressed({ pointer: pointerId, y: clientY })),
+        moved: ({ pointerId, clientY, shiftKey }) =>
+          offer(TurnEvent.Moved({ pointer: pointerId, y: clientY, fine: shiftKey })),
+        letGo: (pointer) => offer(TurnEvent.Released({ pointer }))
       }),
-      listen('pointermove', ({ pointerId, buttons, clientY, shiftKey }) => {
-        if (!element.hasPointerCapture(pointerId)) return
-        // Its capture's loss tells it again, to no turn.
-        if (buttons === 0) {
-          element.releasePointerCapture(pointerId)
-          offer(TurnEvent.Released({ pointer: pointerId }))
-        } else {
-          offer(TurnEvent.Moved({ pointer: pointerId, y: clientY, fine: shiftKey }))
-        }
-      }),
-      listen('lostpointercapture', ({ pointerId }) => offer(TurnEvent.Released({ pointer: pointerId }))),
-      listen('keydown', (press) => {
+      listen(element, 'keydown', (press) => {
         if (turningKey(press)) {
           press.preventDefault()
           offer(TurnEvent.Keyed({ key: press.key }))
         }
       }),
-      listen('keyup', ({ key }) => {
+      listen(element, 'keyup', ({ key }) => {
         if (Record.has(keyMoves, key)) offer(TurnEvent.KeysUp())
       }),
-      listen('blur', () => offer(TurnEvent.Lost())),
-      listen('contextmenu', () => offer(TurnEvent.Lost())),
-      listen('dblclick', () => offer(TurnEvent.DoubleClicked()))
+      listen(element, 'blur', () => offer(TurnEvent.Lost())),
+      listen(element, 'contextmenu', () => offer(TurnEvent.Lost())),
+      listen(element, 'dblclick', () => offer(TurnEvent.DoubleClicked()))
     ])
   })
 )
