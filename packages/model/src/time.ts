@@ -10,6 +10,9 @@ export const barSteps = 16
 /** A bar, in ticks. */
 export const barTicks = barSteps * stepTicks
 
+/** The beats in a bar: its quarter notes. */
+export const barBeats = barTicks / ticksPerQuarter
+
 /** The longest a pattern or an arrangement plays: the whole bars a loop of the engine's ticks holds. */
 const longestLoop = Math.floor(lastTick / barTicks) * barTicks
 

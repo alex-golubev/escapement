@@ -66,6 +66,6 @@ export type {
   Track
 } from './project'
 export { latestEnd, type Read, type Replacement, readProject, readProjectId } from './read'
-export { arrangementEnd, barSteps, barTicks, defaultNote, patternEnd, startInRound, stepTicks } from './time'
+export { arrangementEnd, barBeats, barSteps, barTicks, defaultNote, patternEnd, startInRound, stepTicks } from './time'
 export { defaultTrackStrip, trackStrip } from './track-strip'
 export { newWriter, type Writer } from './writer'
