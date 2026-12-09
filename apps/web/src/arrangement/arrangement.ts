@@ -11,7 +11,7 @@ import { logged } from '../components/logged'
 import { coreShared } from '../queries/core-shared'
 import { ClipHolds, SheetPoint } from '../services/clip-holds'
 import { DomainOps } from '../services/domain-ops'
-import { ProjectView } from '../services/project-view'
+import { HeldBy, ProjectView } from '../services/project-view'
 import { ProjectSession } from '../services/session'
 import { Head } from './head'
 import { Lane } from './lane'
@@ -44,6 +44,21 @@ export const beatText = (tick: number) =>
 /** A bar's number on the ruler, from 0, written as where it starts: `01.01.00`. */
 export const barText = (bar: number) => beatText(bar * barTicks)
 
+/** So many of what, none at 0: `1 bar`, `2 beats`. */
+const counted = (count: number, what: string) =>
+  Option.liftPredicate(`${count} ${what}${count === 1 ? '' : 's'}`, () => count > 0)
+
+/**
+ * How long a clip from `tick` is, `length` ticks, as bars and beats, `1 bar 2 beats`: the beats it reaches into,
+ * from the one it starts in.
+ */
+export const lengthText = (tick: number, length: number) => {
+  const beats = Math.ceil((tick + length) / ticksPerQuarter) - Math.floor(tick / ticksPerQuarter)
+  return [counted(Math.floor(beats / barBeats), 'bar'), counted(beats % barBeats, 'beat')]
+    .flatMap(Option.toArray)
+    .join(' ')
+}
+
 /** Where the arrangement is heard, in bars from its start, as the playhead's `--at`. */
 export const DrawPlayhead = frameMount('DrawPlayhead', (playhead) => ({ frame }) => {
   setStyleVar(playhead, '--at', String(heardOf(frame).tick / barTicks))
@@ -66,13 +81,13 @@ export const ChosenClipShared = coreShared('ChosenClip', Schema.Option(storedId)
   get(core(ProjectView).chosenClip)
 )
 
-/** Where the clip held on the sheet goes: onto which track, by its name, and from which tick. */
+/** The clip held on the sheet: by what, and where it goes, onto which track by its name, from which tick, how long. */
 export const HeldShared = coreShared(
   'Held',
-  Schema.Option(Schema.Struct({ track: Schema.String, tick: Schema.Int })),
+  Schema.Option(Schema.Struct({ by: HeldBy, track: Schema.String, tick: Schema.Int, length: Schema.Int })),
   (core, get) =>
-    Option.flatMap(get(core(ProjectView).heldClip), ({ track, tick }) =>
-      Option.map(get(core(ProjectSession).project.track(track)), ({ name }) => ({ track: name, tick }))
+    Option.flatMap(get(core(ProjectView).heldClip), ({ by, track, tick, length }) =>
+      Option.map(get(core(ProjectSession).project.track(track)), ({ name }) => ({ by, track: name, tick, length }))
     )
 )
 
@@ -158,7 +173,7 @@ export class ChooseClip extends Command.Service<ChooseClip>()('arrangement/Choos
 
 /** A step of a clip's hold, as its `ClipHold` takes it. */
 export const HoldStep = UiSchema.TaggedEnum({
-  Grab: { clip: storedId, at: SheetPoint },
+  Grab: { clip: storedId, by: HeldBy, at: SheetPoint },
   Drag: { at: SheetPoint },
   LetGo: {}
 })
@@ -179,7 +194,7 @@ export class HoldClip extends Command.Service<HoldClip>()('arrangement/HoldClip'
         ({ step }) =>
           logged(
             HoldStep.match(step, {
-              Grab: ({ clip, at }) => hold.grab(clip, at),
+              Grab: ({ clip, by, at }) => hold.grab(clip, by, at),
               Drag: ({ at }) => hold.drag(at),
               LetGo: () => hold.letGo
             })
@@ -204,13 +219,13 @@ export const ArrangementMessage = UiSchema.TaggedEnum({
 })
 
 /**
- * The tracks' heads on the left, a row each, + Track under them; their lanes with their clips, the bars along the
- * ruler and down the lanes, and the playhead across them, drawn every frame. A double click on a lane adds a clip
- * there, chosen; a press on a clip chooses it, and dragged, it goes by beats onto the track under the pointer, the hint
- * line telling where; Delete or Backspace erases the chosen one. The lanes scroll down under the ruler and across under the
- * heads, as far as the view keeps, to `roomBars` past the arrangement's end. Only the rows in sight are drawn, and
- * three each way, and the head with the focus wherever it is, and those by it; of their bars, only the pieces in sight,
- * and one each way.
+ * The tracks' heads on the left, a row each, + Track under them; their lanes with their clips, the bars along the ruler
+ * and down the lanes, and the playhead across them, drawn every frame. A double click on a lane adds a clip there,
+ * chosen; a press on a clip chooses it, and dragged, it goes by beats onto the track under the pointer, or by its end,
+ * its end goes by beats, the hint line telling where; Delete or Backspace erases the chosen one. The lanes scroll down
+ * under the ruler and across under the heads, as far as the view keeps, to `roomBars` past the arrangement's end. Only
+ * the rows in sight are drawn, and three each way, and the head with the focus wherever it is, and those by it; of
+ * their bars, only the pieces in sight, and one each way.
  */
 export const ArrangementNoDeps = Html.component({
   name: 'Arrangement',
@@ -231,7 +246,7 @@ export const ArrangementNoDeps = Html.component({
     Pointed: ($, { event }) =>
       LaneEvent.match(event, {
         Pressed: () => $.run(ChooseClip.make({ clip: Option.none() })),
-        Grabbed: ({ clip, at }) => $.run(HoldClip.make({ step: HoldStep.Grab({ clip, at }) })),
+        Grabbed: ({ clip, by, at }) => $.run(HoldClip.make({ step: HoldStep.Grab({ clip, by, at }) })),
         Dragged: ({ at }) => $.run(HoldClip.make({ step: HoldStep.Drag({ at }) })),
         LetGo: () => $.run(HoldClip.make({ step: HoldStep.LetGo() })),
         DoubleClicked: ({ spot }) => $.run(AddClip.make(spot))
@@ -314,10 +329,14 @@ export const ArrangementNoDeps = Html.component({
                 .attrs({
                   // A screen reader hears of clips once the keys reach them.
                   'aria-hidden': 'true',
-                  'data-held': Option.isSome(held) ? '' : undefined,
-                  // Holding a clip, they hold the pointer: what it is on, telling where the clip goes.
+                  'data-held': Option.getOrUndefined(Option.map(held, ({ by }) => by)),
+                  // Holding a clip, they hold the pointer: what it is on, telling where the clip goes, or its end.
                   'data-hint': Option.getOrUndefined(
-                    Option.map(held, ({ track, tick }) => `To ${beatText(tick)} on ${track}`)
+                    Option.map(held, ({ by, track, tick, length }) =>
+                      by === 'whole'
+                        ? `To ${beatText(tick)} on ${track}`
+                        : `Length: ${lengthText(tick, length)}, to ${beatText(tick + length)}`
+                    )
                   )
                 })
                 .onMount(LanePointer().pipe(Mount.map((event) => ArrangementMessage.Pointed({ event }))))

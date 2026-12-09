@@ -1,5 +1,13 @@
-import { byContent, type ClipPlace, type Id, type ProjectAtoms } from '@escapement/model'
-import { Context, Effect, Equal, FiberSet, Layer, Option } from 'effect'
+import { Tick, ticksPerQuarter } from '@escapement/engine-description'
+import {
+  type ArrangementClip,
+  byContent,
+  type ClipPlace,
+  type Id,
+  latestEnd,
+  type ProjectAtoms
+} from '@escapement/model'
+import { Context, Effect, Equal, FiberSet, Layer, Number, Option, Schema } from 'effect'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import { ProjectSession } from './session'
 import { type Centre, firstView, type PanelHeight, type Scroll, Shown, type View, ViewStore } from './view-store'
@@ -24,11 +32,12 @@ export interface ProjectView {
   readonly chosenClip: Atom.Atom<Option.Option<Id>>
   readonly chooseClip: (clip: Option.Option<Id>) => void
   /**
-   * The clip a pointer holds on the sheet, where it goes once let go: this page's alone, as the choice is, and not in the
-   * document until then. None once the clip or that track is gone.
+   * The clip a pointer holds on the sheet, where it goes and how long it is once let go: as the pointer asks, over the
+   * clip as the document has it now. This page's alone, as the choice is, and not in the document until then. None once
+   * the clip, or the track it goes onto, is gone.
    */
   readonly heldClip: Atom.Atom<Option.Option<HeldClip>>
-  readonly holdClip: (held: Option.Option<HeldClip>) => void
+  readonly holdClip: (held: Option.Option<{ readonly clip: Id; readonly to: HeldTo }>) => void
   readonly turnTo: (centre: Centre) => void
   /**
    * The track shown in the panel, as a click on its name does, and + for the track it adds: folded, the panel's line
@@ -51,10 +60,45 @@ export interface ProjectView {
   readonly scrollRack: (strips: number) => void
 }
 
-/** A clip held, and where it goes. */
+/** How a clip is held: whole, to move it, or by its end, to make it longer or shorter. */
+export const HeldBy = Schema.Literals(['whole', 'end'])
+export type HeldBy = typeof HeldBy.Type
+
+/** What a pointer holding a clip asks: held whole, a track and a tick to start at; by its end, a tick to end at. */
+export type HeldTo =
+  | { readonly by: 'whole'; readonly track: Id; readonly tick: number }
+  | { readonly by: 'end'; readonly end: number }
+
+/** A clip held, by what, and where it goes and how long it is, in ticks. */
 export interface HeldClip extends ClipPlace {
   readonly clip: Id
+  readonly by: HeldBy
+  readonly length: number
 }
+
+/** The last beat at or before `ticks`, in ticks. */
+const beatBy = (ticks: number) => Math.floor(ticks / ticksPerQuarter) * ticksPerQuarter
+
+/** The end asked of a clip from `tick`: a beat past its start's beat at least, kept in time. */
+const endFrom = (tick: number, end: number) => {
+  const soonest = Math.min(beatBy(tick) + ticksPerQuarter, latestEnd)
+  return Number.clamp(end, { minimum: soonest, maximum: Math.max(beatBy(latestEnd), soonest) })
+}
+
+/**
+ * Where the clip held goes, as `to` asks, over the clip as the document has it now, `live`. Whole: onto the track and
+ * from the tick asked, as long as it is, kept in time. By its end: where it is, up to the end asked.
+ */
+export const heldOver = (clip: Id, to: HeldTo, live: Pick<ArrangementClip, 'track' | 'tick' | 'length'>): HeldClip =>
+  to.by === 'whole'
+    ? {
+        clip,
+        by: to.by,
+        track: to.track,
+        tick: Tick(Math.min(to.tick, beatBy(latestEnd - live.length))),
+        length: live.length
+      }
+    : { clip, by: to.by, track: live.track, tick: live.tick, length: endFrom(live.tick, to.end) - live.tick }
 
 /** Down, in tracks; across, in bars. */
 export type ArrangementAxis = 'down' | 'across'
@@ -119,11 +163,13 @@ export const projectViewOf = Effect.fnUntraced(function* (store: ViewStore, proj
   const chosenClip = byContent((get) =>
     Option.filter(get(clipChosen), (id) => Option.isSome(get(project.clip(id))))
   ).pipe(Atom.keepAlive)
-  const clipHeld = Atom.make(Option.none<HeldClip>()).pipe(Atom.keepAlive)
+  const clipHeld = Atom.make(Option.none<{ readonly clip: Id; readonly to: HeldTo }>()).pipe(Atom.keepAlive)
   const heldClip = byContent((get) =>
-    Option.filter(
-      get(clipHeld),
-      ({ clip, track }) => Option.isSome(get(project.clip(clip))) && Option.isSome(get(project.track(track)))
+    Option.flatMap(get(clipHeld), ({ clip, to }) =>
+      Option.filter(
+        Option.map(get(project.arrangementClip(clip)), (live) => heldOver(clip, to, live)),
+        ({ track }) => Option.isSome(get(project.track(track)))
+      )
     )
   ).pipe(Atom.keepAlive)
   const placing = (place: (panel: PanelHeight) => PanelHeight) =>

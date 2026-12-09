@@ -3,6 +3,7 @@ import { Effect, MutableRef, Option, Queue, Record, Schema, Stream } from 'effec
 import { Mount, UiSchema } from 'effect/ui'
 import { holdPointer, listen } from '../components/events'
 import { SheetPoint } from '../services/clip-holds'
+import { HeldBy } from '../services/project-view'
 
 /** Rows drawn past those in sight, above and below: a quick scroll finds them there. */
 const overscan = 3
@@ -333,14 +334,18 @@ const spotOf = ({ target, clientX }: MouseEvent) =>
     )
   )
 
-/** The clip a pointer event is on, by its ID. */
+/** What of a clip `target` is in: its end, or the rest of it. */
+const partOf = (target: Element): HeldBy => (target.closest('[data-clip-end]') === null ? 'whole' : 'end')
+
+/** The clip a pointer event is on, by its ID, and by what of it. */
 const clipAt = (target: EventTarget | null) =>
-  Option.flatMapNullishOr(
-    Option.flatMapNullishOr(
-      Option.liftPredicate(target, (target) => target instanceof Element),
-      (target) => target.closest('[data-clip]')
-    ),
-    (clip) => clip.getAttribute('data-clip')
+  Option.flatMap(
+    Option.liftPredicate(target, (target) => target instanceof Element),
+    (target) =>
+      Option.map(Option.fromNullishOr(target.closest('[data-clip]')?.getAttribute('data-clip')), (clip) => ({
+        clip: Id(clip),
+        by: partOf(target)
+      }))
   )
 
 /** How high a row of the lanes is and how wide a bar, in pixels; none on lanes not laid out. */
@@ -361,8 +366,8 @@ interface Hold {
 export const LaneEvent = UiSchema.TaggedEnum({
   /** A press of the main button on an empty place of a lane. */
   Pressed: {},
-  /** A press of the main button on a clip, `at` where on the sheet: it holds the clip. */
-  Grabbed: { clip: storedId, at: SheetPoint },
+  /** A press of the main button on a clip, `by` what of it, `at` where on the sheet: it holds the clip. */
+  Grabbed: { clip: storedId, by: HeldBy, at: SheetPoint },
   /** The pointer holding a clip `at` where on the sheet, as it moves or the sheet scrolls under it. */
   Dragged: { at: SheetPoint },
   /** The clip let go. */
@@ -383,7 +388,7 @@ export const lanePointerIn = (lanes: HTMLElement) =>
     const held = MutableRef.make(Option.none<Hold>())
     const free = () => Option.isNone(MutableRef.get(held))
     const grabOf = ({ target }: PointerEvent) =>
-      Option.zipWith(clipAt(target), laneLengthsOf(lanes), (clip, lengths) => ({ clip: Id(clip), lengths }))
+      Option.zipWith(clipAt(target), laneLengthsOf(lanes), (clip, lengths) => ({ ...clip, lengths }))
     /** Where on the sheet the pointer is, as the lanes stand now: scrolled, they stand elsewhere. */
     const pointOf = ({ lengths, x, y }: Hold): SheetPoint => {
       const { left, top } = lanes.getBoundingClientRect()
@@ -399,10 +404,10 @@ export const lanePointerIn = (lanes: HTMLElement) =>
       holdPointer(lanes, {
         takes: (press) => free() && Option.isSome(grabOf(press)),
         pressed: (press) =>
-          Option.map(grabOf(press), ({ clip, lengths }) => {
+          Option.map(grabOf(press), ({ clip, by, lengths }) => {
             const hold: Hold = { lengths, x: press.clientX, y: press.clientY }
             MutableRef.set(held, Option.some(hold))
-            offer(LaneEvent.Grabbed({ clip, at: pointOf(hold) }))
+            offer(LaneEvent.Grabbed({ clip, by, at: pointOf(hold) }))
           }),
         moved: ({ clientX, clientY }) => dragged(clientX, clientY),
         letGo: () => {

@@ -364,23 +364,29 @@
   touch-action: none;
 }
 
-/* Held: over the others, lifted as it goes. */
+/* Held: over the others; held whole, lifted as it goes. */
 .clip[data-held] {
   z-index: 1;
 }
 
-.clip[data-held] .clip__box {
+.clip[data-held="whole"] .clip__box {
   box-shadow: 0 0.25rem 0.75rem rgb(0 0 0 / 0.5);
 }
 
 /* Holding a clip, the lanes hold the pointer: wherever it is on them. */
-.lanes[data-held],
-.lanes[data-held] .clip {
+.lanes[data-held="whole"],
+.lanes[data-held="whole"] * {
   cursor: grabbing;
+}
+
+.lanes[data-held="end"],
+.lanes[data-held="end"] * {
+  cursor: ew-resize;
 }
 
 /* Its track's colour, a fill of it, the name on top; one too short for the gap is a line. */
 .clip__box {
+  position: relative;
   min-width: 0.125rem;
   height: 100%;
   overflow: hidden;
@@ -399,6 +405,28 @@
   line-height: 1.5;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* The end to drag: half the box at most, so a short clip can still be moved; a light bar while pointed at or held. */
+.clip__end {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(0.5rem, 50%);
+  cursor: ew-resize;
+}
+
+.clip__end:hover::after,
+.clip[data-held="end"] .clip__end::after {
+  position: absolute;
+  top: 0.375rem;
+  right: 0.125rem;
+  bottom: 0.375rem;
+  width: 0.125rem;
+  border-radius: 1px;
+  background: var(--t-hi);
+  content: "";
 }
 
 /* Not heard: the fill dims, the name stays readable. */

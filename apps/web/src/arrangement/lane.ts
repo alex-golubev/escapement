@@ -2,7 +2,7 @@ import { barTicks, type Id, storedId } from '@escapement/model'
 import { Option, Schema } from 'effect'
 import { Html } from 'effect/ui/html'
 import { coreFamily } from '../queries/core-shared'
-import { ProjectView } from '../services/project-view'
+import { HeldBy, ProjectView } from '../services/project-view'
 import { ProjectSession } from '../services/session'
 import { meets, Span } from './sheet'
 
@@ -19,8 +19,8 @@ export const TrackLane = Schema.Struct({
   clips: Schema.Array(LaneClip),
   /** Its clip chosen on this page, if one is. */
   chosen: Schema.Option(storedId),
-  /** The clip held over it, if one is: its own, or another track's. */
-  held: Schema.Option(storedId)
+  /** The clip held over it, if one is, and by what: its own, or another track's. */
+  held: Schema.Option(Schema.Struct({ id: storedId, by: HeldBy }))
 })
 export type TrackLane = typeof TrackLane.Type
 
@@ -33,16 +33,12 @@ export const TrackLaneShared = coreFamily('TrackLane', Schema.Option(TrackLane),
   const view = core(ProjectView)
   return Option.map(get(session.project.track(track)), ({ name, colour }): TrackLane => {
     const held = get(view.heldClip)
-    const heldHere = Option.flatMap(
-      Option.filter(held, (hold) => hold.track === track),
-      ({ clip, tick }) =>
-        Option.map(get(session.project.arrangementClip(clip)), ({ length }) => ({ id: clip, tick, length }))
-    )
+    const heldHere = Option.filter(held, (hold) => hold.track === track)
     const clips = [
       ...get(session.project.trackClips(track))
         .filter(({ id }) => !Option.exists(held, ({ clip }) => clip === id))
         .map(({ id, tick, length }) => ({ id, tick, length })),
-      ...Option.toArray(heldHere)
+      ...Option.toArray(Option.map(heldHere, ({ clip, tick, length }) => ({ id: clip, tick, length })))
     ]
     return {
       name,
@@ -50,7 +46,7 @@ export const TrackLaneShared = coreFamily('TrackLane', Schema.Option(TrackLane),
       heard: get(session.isHeard(track)),
       clips,
       chosen: Option.filter(get(view.chosenClip), (chosen) => clips.some(({ id }) => id === chosen)),
-      held: Option.map(heldHere, ({ id }) => id)
+      held: Option.map(heldHere, ({ clip, by }) => ({ id: clip, by }))
     }
   })
 })
@@ -60,7 +56,8 @@ const inBars = (ticks: number) => ticks / barTicks
 
 /**
  * A track's lane on its row: its clips in the bars drawn, each from where it starts and as long as it plays, in the
- * track's colour and named by it; the chosen one framed, the one held lifted. The sheet hears the pointer on it.
+ * track's colour and named by it, an end to drag at its right; the chosen one framed, the one held whole lifted, the
+ * one held by its end with it lit. The sheet hears the pointer on it.
  */
 export const Lane = Html.component({
   name: 'Lane',
@@ -96,10 +93,23 @@ export const Lane = Html.component({
                   .attrs({
                     'data-clip': id,
                     'data-chosen': Option.contains(chosen, id) ? '' : undefined,
-                    'data-held': Option.contains(held, id) ? '' : undefined,
+                    'data-held': Option.getOrUndefined(
+                      Option.map(
+                        Option.filter(held, (hold) => hold.id === id),
+                        ({ by }) => by
+                      )
+                    ),
                     'data-hint': `A clip on ${name}: drag to move it, onto another track too; Delete erases it`
                   })
-                  .children(h.div.class('clip__box').children(h.span.class('clip__name').children(name)))
+                  .children(
+                    h.div.class('clip__box').children(
+                      h.span.class('clip__name').children(name),
+                      h.span.class('clip__end').attrs({
+                        'data-clip-end': '',
+                        'data-hint': "Drag the clip's end: longer or shorter, by beats"
+                      })
+                    )
+                  )
               )
           )
     })
