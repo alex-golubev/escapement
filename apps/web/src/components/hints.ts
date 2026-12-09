@@ -6,7 +6,7 @@ export const idleHint = 'Point at a control: this line says what it is and whose
 
 type Lead = 'pointer' | 'focus'
 
-/** Where the hand is: what the pointer is on, what has the focus, and which of them moved last. */
+/** Where the hand is: what the pointer is on, what has the focus, and which of them was used last. */
 export interface Hand {
   readonly pointed: Option.Option<Element>
   readonly focused: Option.Option<Element>
@@ -18,7 +18,12 @@ export const nowhere: Hand = { pointed: Option.none(), focused: Option.none(), l
 const elementOf = (target: EventTarget | null) =>
   Option.liftPredicate(target, (node): node is Element => node instanceof Element)
 
-/** The pointer onto `target`; off the page, onto none. */
+/** The pointer onto `target`, the page moved under it as a scroll does; off the page, onto none. It leads as it did. */
+export const under =
+  (target: EventTarget | null) =>
+  (hand: Hand): Hand => ({ ...hand, pointed: elementOf(target) })
+
+/** The pointer moved, pressed or turned its wheel on `target`: it leads. */
 export const pointing =
   (target: EventTarget | null) =>
   (hand: Hand): Hand => ({ ...hand, pointed: elementOf(target), lead: 'pointer' })
@@ -40,7 +45,7 @@ const hintAt = (element: Option.Option<Element>) =>
 const other: Record<Lead, Lead> = { pointer: 'focus', focus: 'pointer' }
 
 /**
- * What the line tells of: the hint nearest to what moved last, or else to the other; as the page has it now. A focus
+ * What the line tells of: the hint nearest to what was used last, or else to the other; as the page has it now. A focus
  * counts only while the page shows it, as from the keyboard: one from a click would stay on a button the pointer left.
  */
 export const hintOf = ({ pointed, focused, lead }: Hand) => {
@@ -53,17 +58,21 @@ export const hintOf = ({ pointed, focused, lead }: Hand) => {
 
 /**
  * What the page's hint line tells, each time it changes: the pointer and the focus as they move, and the hints as the
- * page changes them or takes their elements away.
+ * page changes them or takes their elements away. What scrolls under a pointer at rest doesn't take the line from the
+ * keys: the browser tells the pointer is over it, but not that it moved.
  */
 export const HintInput = Mount.makeStream('HintInput', {}, (page: HTMLElement) =>
   Stream.callback<(hand: Hand) => Hand>((queue) => {
     const offer = (moved: (hand: Hand) => Hand) => Queue.offerUnsafe(queue, moved)
     return Effect.all([
-      listen(page, 'pointerover', ({ target }) => offer(pointing(target))),
+      listen(page, 'pointerover', ({ target }) => offer(under(target))),
       // A finger lifted stays where it was, for its hint to be read: touch has no hover.
       listen(page, 'pointerout', ({ relatedTarget, pointerType }) => {
-        if (pointerType !== 'touch') offer(pointing(relatedTarget))
+        if (pointerType !== 'touch') offer(under(relatedTarget))
       }),
+      ...(['pointermove', 'pointerdown', 'wheel'] as const).map((used) =>
+        listen(page, used, ({ target }) => offer(pointing(target)), { passive: true })
+      ),
       listen(page, 'focusin', ({ target }) => offer(focusing(target))),
       // Onto where it goes, so a Tab tells of no gap between the two.
       listen(page, 'focusout', ({ relatedTarget }) => offer(focusing(relatedTarget))),
