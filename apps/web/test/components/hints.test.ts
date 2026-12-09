@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { Option } from 'effect'
 import { describe, expect, test } from 'vitest'
-import { focusing, type Hand, hintOf, nowhere, pointing } from '../../src/components/hints'
+import { focusing, type Hand, hintOf, nowhere, pointing, under } from '../../src/components/hints'
 
 /**
  * A strip with a hint, on it the tempo with its own and its value in it, Stop with its own, a notice with none; past
@@ -45,6 +45,15 @@ describe('the hint line', () => {
     stop.blur()
     // The focus gone off the page: the pointer, which rests where it was.
     expect(told(pointing(value), focusing(stop), focusing(null))).toBe('Tempo')
+  })
+
+  test('the page moved under the pointer at rest: it tells of what is under it now, if the pointer was used last', () => {
+    const { value, stop, notice } = page()
+    stop.focus()
+    expect([
+      told(pointing(value), focusing(stop), under(notice)),
+      told(focusing(stop), pointing(value), under(notice))
+    ]).toEqual(['Stop', 'The strip'])
   })
 
   test('tells of no focus the page does not show', () => {
