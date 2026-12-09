@@ -4,6 +4,7 @@ import { Effect, Layer, Option, Schema } from 'effect'
 import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Html, HtmlSubscription } from 'effect/ui/html'
 import { Plus } from 'lucide'
+import { beatText } from '../components/beats'
 import { setStyleVar } from '../components/frame-writes'
 import { frameMount, heardOf } from '../components/frames'
 import { Icon } from '../components/icons'
@@ -34,12 +35,6 @@ import './arrangement.css'
 export const roomBars = 16
 
 const barBeats = barTicks / ticksPerQuarter
-
-const padded = (count: number) => String(count).padStart(2, '0')
-
-/** Where a tick on a beat is, as the ruler writes it: its bar and its beat, from 1, as `03.02.00`. */
-export const beatText = (tick: number) =>
-  `${padded(Math.floor(tick / barTicks) + 1)}.${padded(Math.floor((tick % barTicks) / ticksPerQuarter) + 1)}.00`
 
 /** A bar's number on the ruler, from 0, written as where it starts: `01.01.00`. */
 export const barText = (bar: number) => beatText(bar * barTicks)
@@ -171,6 +166,18 @@ export class ChooseClip extends Command.Service<ChooseClip>()('arrangement/Choos
   )
 }
 
+/** The clip's notes shown in the panel, unfolded: kept with the view, as what the panel shows is. */
+export class OpenClip extends Command.Service<OpenClip>()('arrangement/OpenClip', { args: { clip: storedId } }) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      ProjectView,
+      (view) =>
+        ({ clip }) =>
+          logged(Effect.sync(() => view.open(clip)))
+    )
+  )
+}
+
 /** A step of a clip's hold, as its `ClipHold` takes it. */
 export const HoldStep = UiSchema.TaggedEnum({
   Grab: { clip: storedId, by: HeldBy, at: SheetPoint },
@@ -222,10 +229,10 @@ export const ArrangementMessage = UiSchema.TaggedEnum({
  * The tracks' heads on the left, a row each, + Track under them; their lanes with their clips, the bars along the ruler
  * and down the lanes, and the playhead across them, drawn every frame. A double click on a lane adds a clip there,
  * chosen; a press on a clip chooses it, and dragged, it goes by beats onto the track under the pointer, or by its end,
- * its end goes by beats, the hint line telling where; Delete or Backspace erases the chosen one. The lanes scroll down
- * under the ruler and across under the heads, as far as the view keeps, to `roomBars` past the arrangement's end. Only
- * the rows in sight are drawn, and three each way, and the head with the focus wherever it is, and those by it; of
- * their bars, only the pieces in sight, and one each way.
+ * its end goes by beats, the hint line telling where; a double click on one shows its notes in the panel; Delete or
+ * Backspace erases the chosen one. The lanes scroll down under the ruler and across under the heads, as far as the view
+ * keeps, to `roomBars` past the arrangement's end. Only the rows in sight are drawn, and three each way, and the head
+ * with the focus wherever it is, and those by it; of their bars, only the pieces in sight, and one each way.
  */
 export const ArrangementNoDeps = Html.component({
   name: 'Arrangement',
@@ -249,7 +256,8 @@ export const ArrangementNoDeps = Html.component({
         Grabbed: ({ clip, by, at }) => $.run(HoldClip.make({ step: HoldStep.Grab({ clip, by, at }) })),
         Dragged: ({ at }) => $.run(HoldClip.make({ step: HoldStep.Drag({ at }) })),
         LetGo: () => $.run(HoldClip.make({ step: HoldStep.LetGo() })),
-        DoubleClicked: ({ spot }) => $.run(AddClip.make(spot))
+        DoubleClickedLane: ({ spot }) => $.run(AddClip.make(spot)),
+        DoubleClickedClip: ({ clip }) => $.run(OpenClip.make({ clip }))
       }),
     PressedErase: ($) => $.run(...Option.toArray(Option.map($.reads.chosen, (clip) => EraseClip.make({ clip })))),
     Scrolled: ($, { event }) =>
@@ -362,5 +370,7 @@ export const ArrangementNoDeps = Html.component({
 
 export const Arrangement = ArrangementNoDeps.pipe(
   Component.provide(HoldClip.layer, { local: true }),
-  Component.provide(Layer.mergeAll(AddTrack.layer, AddClip.layer, EraseClip.layer, ScrollTo.layer, ChooseClip.layer))
+  Component.provide(
+    Layer.mergeAll(AddTrack.layer, AddClip.layer, EraseClip.layer, ScrollTo.layer, ChooseClip.layer, OpenClip.layer)
+  )
 )

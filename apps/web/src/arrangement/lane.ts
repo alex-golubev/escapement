@@ -99,7 +99,7 @@ export const Lane = Html.component({
                         ({ by }) => by
                       )
                     ),
-                    'data-hint': `A clip on ${name}: drag to move it, onto another track too; Delete erases it`
+                    'data-hint': `A clip on ${name}: drag to move it, onto another track too; double-click for its notes in the panel; Delete erases it`
                   })
                   .children(
                     h.div.class('clip__box').children(

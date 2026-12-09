@@ -155,7 +155,7 @@ describe('barAt', () => {
 const lanesTelling = (laidOut = true) =>
   Effect.gen(function* () {
     const scroller = document.createElement('div')
-    scroller.innerHTML = `<div class="lanes" style="${laidOut ? '--row-h: 64px; --bar-w: 50px' : ''}"><div data-lane="a" style="--bar-w: 50px"><div class="clip" data-clip="c"><span>a</span><span data-clip-end></span></div></div></div>`
+    scroller.innerHTML = `<div class="lanes" style="${laidOut ? '--row-h: 64px; --bar-w: 50px' : ''}"><div data-lane="a" style="--bar-w: 50px"><div class="clip" data-clip="c"><span>a</span><span data-clip-end></span></div><div class="clip" data-clip="d"></div></div></div>`
     document.body.append(scroller)
     yield* Effect.addFinalizer(() => Effect.sync(() => scroller.remove()))
     const found = <E extends Element>(selector: string) =>
@@ -179,6 +179,7 @@ const lanesTelling = (laidOut = true) =>
       lanes,
       lane: found('[data-lane]'),
       clip: found('.clip'),
+      other: found('[data-clip="d"]'),
       name: found('.clip span'),
       end: found('[data-clip-end]'),
       rect,
@@ -238,20 +239,55 @@ describe('lanePointerIn', () => {
   )
 
   it.live(
-    'a double click on an empty place of a lane tells its track and the bar under the pointer: not on a clip, nor past the lanes',
+    'a double click on an empty place of a lane tells its track and the bar under the pointer: not past the lanes',
     () =>
       Effect.gen(function* () {
-        const { lanes, lane, clip, name, tellings } = yield* lanesTelling()
+        const { lanes, lane, tellings } = yield* lanesTelling()
         vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 800, 64))
         const doubleClick = (on: Element, clientX: number) =>
           on.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX }))
-        doubleClick(name, 130)
-        // By its box, in its time.
-        doubleClick(clip, 145)
         doubleClick(lanes, 130)
         doubleClick(lane, 99)
         doubleClick(lane, 275)
-        expect(yield* tellings(1)).toEqual([LaneEvent.DoubleClicked({ spot: { track: Id('a'), bar: 3 } })])
+        expect(yield* tellings(1)).toEqual([LaneEvent.DoubleClickedLane({ spot: { track: Id('a'), bar: 3 } })])
+      }).pipe(Effect.scoped)
+  )
+
+  it.live(
+    'a double click on a clip tells it; on the lanes, as a pointer they hold clicks them, the clip its last press grabbed, which any other press forgets, by another pointer too',
+    () =>
+      Effect.gen(function* () {
+        const { lanes, lane, clip, other, name, end, pointer, tellings } = yield* lanesTelling()
+        const doubleClick = (on: Element) =>
+          on.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 125 }))
+        const letGo = (pointerId: number) => {
+          lanes.releasePointerCapture(pointerId)
+          lanes.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId }))
+        }
+        doubleClick(clip)
+        pointer('pointerdown', name, 125, 52)
+        letGo(1)
+        doubleClick(lanes)
+        pointer('pointerdown', lane, 300, 52)
+        doubleClick(lanes)
+        pointer('pointerdown', end, 145, 52)
+        // The one it is on, not the one held.
+        doubleClick(other)
+        pointer('pointerdown', lane, 300, 52, { pointerId: 2 })
+        letGo(1)
+        doubleClick(lanes)
+        pointer('pointerdown', lane, 300, 52)
+        expect(yield* tellings(9)).toEqual([
+          LaneEvent.DoubleClickedClip({ clip: Id('c') }),
+          LaneEvent.Grabbed({ clip: Id('c'), by: 'whole', at: { row: 0.5, bar: 0.5 } }),
+          LaneEvent.LetGo(),
+          LaneEvent.DoubleClickedClip({ clip: Id('c') }),
+          LaneEvent.Pressed(),
+          LaneEvent.Grabbed({ clip: Id('c'), by: 'end', at: { row: 0.5, bar: 0.9 } }),
+          LaneEvent.DoubleClickedClip({ clip: Id('d') }),
+          LaneEvent.LetGo(),
+          LaneEvent.Pressed()
+        ])
       }).pipe(Effect.scoped)
   )
 })

@@ -222,7 +222,8 @@ const panelOf = (core: Core) =>
 const tracksIn = (doc: Y.Doc) => Array.from(doc.getMap('tracks').keys(), (key) => Id(key))
 
 /** What a clip on `track` says of itself. */
-const clipHint = (track: string) => `A clip on ${track}: drag to move it, onto another track too; Delete erases it`
+const clipHint = (track: string) =>
+  `A clip on ${track}: drag to move it, onto another track too; double-click for its notes in the panel; Delete erases it`
 
 describe('the Arrangement', () => {
   it.live("shows what a head's lines say, and the bars numbered along the ruler, their beats marked", () =>
@@ -346,6 +347,49 @@ describe('the Arrangement', () => {
         expect(Context.get(core, DomainOps).undo()).toBe(true)
         yield* until(() => lanes()[0].clips.length === 1)
         expect(chosenAt()).toEqual([])
+      }).pipe(Effect.scoped)
+  )
+
+  it.live(
+    'a double click on a clip shows its notes in the panel, named by its track, whose head is lighter, and by where it starts; moved, onto another track too, the panel follows it; erased, it shows nothing, and undo shows it again',
+    () =>
+      Effect.gen(function* () {
+        const core = yield* sessionCore((doc, by) => {
+          const [bass, keys] = [addTrack(doc, by), addTrack(doc, by)].map(Option.getOrThrow)
+          renameTrack(doc, by, bass, 'Bass')
+          renameTrack(doc, by, keys, 'Keys')
+          addClip(doc, by, { track: bass, tick: Tick(barTicks) })
+        })
+        const { lanes, chosen, chosenAt, clickClip, lanesOf, trackAt } = yield* drawn(core)
+        const panel = yield* panelOf(core)
+        const none = { lighter: false, current: undefined }
+        const one = { lighter: true, current: 'true' }
+        yield* until(() => lanes()[0]?.clips.length === 1)
+        // Two clicks the lanes hold the pointer through: the double click is theirs.
+        clickClip(0, '1')
+        clickClip(0, '1')
+        lanesOf()?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+        yield* until(() => panel().name === 'Bass')
+        yield* until(() => chosen()[0]?.lighter === true)
+        expect([panel(), chosen(), chosenAt()]).toEqual([
+          { name: 'Bass', line: 'Bass|Notes · 02.01.00' },
+          [one, none],
+          ['1']
+        ])
+        const ops = Context.get(core, DomainOps)
+        const [clip] = Context.get(core, AtomRegistry.AtomRegistry)
+          .get(Context.get(core, ProjectSession).project.arrangementClips)
+          .map(({ id }) => id)
+        ops.moveClip(clip, { track: trackAt(1), tick: Tick(2 * barTicks + ticksPerQuarter) })
+        yield* until(() => panel().name === 'Keys')
+        yield* until(() => chosen()[1]?.lighter === true)
+        expect([panel(), chosen()]).toEqual([{ name: 'Keys', line: 'Keys|Notes · 03.02.00' }, [none, one]])
+        ops.eraseClips([clip])
+        yield* until(() => panel().name === 'Nothing chosen')
+        expect(chosen()).toEqual([none, none])
+        expect(ops.undo()).toBe(true)
+        yield* until(() => panel().name === 'Keys')
+        expect(panel()).toEqual({ name: 'Keys', line: 'Keys|Notes · 03.02.00' })
       }).pipe(Effect.scoped)
   )
 

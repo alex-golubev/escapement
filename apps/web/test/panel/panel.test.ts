@@ -1,9 +1,11 @@
 import { describe, expect, it } from '@effect/vitest'
+import { ticksPerQuarter } from '@escapement/engine-description'
+import { barTicks } from '@escapement/model'
 import { Effect, Option } from 'effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 import { BorderEvent, BorderInput, keyed, placed } from '../../src/panel/border'
-import { PanelMessage, PanelNoDeps, PanelShared, type PanelShows, PlacePanel, ShowsShared } from '../../src/panel/panel'
+import { PanelMessage, PanelNoDeps, PanelShared, PanelShows, PlacePanel, ShowsShared } from '../../src/panel/panel'
 
 const region = HtmlLocator.role('region', { name: 'Nothing chosen' })
 const border = HtmlLocator.role('separator', { name: "Panel's height" })
@@ -268,7 +270,7 @@ describe('Panel', () => {
     })
   )
 
-  it.effect('named by the track it shows, and what of it; folded, its line names it so', () =>
+  it.effect('named by the track it shows and what of it, a clip by its start; folded, its line names it so', () =>
     Effect.gen(function* () {
       /** The panel, as it shows `shows`, `folded` or not, says `text`, named by the track. */
       const says = (shows: PanelShows, folded: boolean, text: string) =>
@@ -279,9 +281,13 @@ describe('Panel', () => {
             .expect(HtmlLocator.role('region', { name: shows.name }))
             .toHaveText(text)
         })
-      yield* says({ name: 'Bass', what: 'Track' }, false, "Bass|DevicesBass's devices open here")
-      yield* says({ name: 'Bass', what: 'Notes' }, false, "Bass|NotesThe clip's notes open here")
-      yield* says({ name: 'Bass', what: 'Track' }, true, 'Bass|Devices')
+      yield* says(PanelShows.cases.Track.make({ name: 'Bass' }), false, "Bass|DevicesBass's devices open here")
+      yield* says(
+        PanelShows.cases.Notes.make({ name: 'Bass', tick: barTicks + 2 * ticksPerQuarter }),
+        false,
+        "Bass|Notes · 02.03.00The clip's notes open here"
+      )
+      yield* says(PanelShows.cases.Track.make({ name: 'Bass' }), true, 'Bass|Devices')
     })
   )
 
