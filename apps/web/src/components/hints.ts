@@ -1,5 +1,6 @@
 import { Effect, Function, Option, Queue, Stream } from 'effect'
 import { Mount } from 'effect/ui'
+import { listen } from './events'
 
 export const idleHint = 'Point at a control: this line says what it is and whose it is'
 
@@ -57,22 +58,17 @@ export const hintOf = ({ pointed, focused, lead }: Hand) => {
 export const HintInput = Mount.makeStream('HintInput', {}, (page: HTMLElement) =>
   Stream.callback<(hand: Hand) => Hand>((queue) => {
     const offer = (moved: (hand: Hand) => Hand) => Queue.offerUnsafe(queue, moved)
-    const listen = <K extends keyof HTMLElementEventMap>(type: K, listener: (event: HTMLElementEventMap[K]) => void) =>
-      Effect.acquireRelease(
-        Effect.sync(() => page.addEventListener(type, listener)),
-        () => Effect.sync(() => page.removeEventListener(type, listener))
-      )
     return Effect.all([
-      listen('pointerover', ({ target }) => offer(pointing(target))),
+      listen(page, 'pointerover', ({ target }) => offer(pointing(target))),
       // A finger lifted stays where it was, for its hint to be read: touch has no hover.
-      listen('pointerout', ({ relatedTarget, pointerType }) => {
+      listen(page, 'pointerout', ({ relatedTarget, pointerType }) => {
         if (pointerType !== 'touch') offer(pointing(relatedTarget))
       }),
-      listen('focusin', ({ target }) => offer(focusing(target))),
+      listen(page, 'focusin', ({ target }) => offer(focusing(target))),
       // Onto where it goes, so a Tab tells of no gap between the two.
-      listen('focusout', ({ relatedTarget }) => offer(focusing(relatedTarget))),
+      listen(page, 'focusout', ({ relatedTarget }) => offer(focusing(relatedTarget))),
       // A key shows a focus a click gave, with no new focus.
-      listen('keydown', ({ target }) => offer(focusing(target))),
+      listen(page, 'keydown', ({ target }) => offer(focusing(target))),
       // The frames write no hint and keep their elements, so they don't wake it.
       Effect.acquireRelease(
         Effect.sync(() => {
