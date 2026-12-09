@@ -21,8 +21,6 @@ export interface ProjectView {
   /** The track chosen: the one the panel shows, or the one whose clip's notes it does. */
   readonly track: Atom.Atom<Option.Option<Id>>
   readonly isChosen: (track: Id) => Atom.Atom<boolean>
-  /** Whether the panel shows the notes of a clip on the track. */
-  readonly hasNotesBelow: (track: Id) => Atom.Atom<boolean>
   /** The clip whose notes the panel shows. */
   readonly clip: Atom.Atom<Option.Option<Id>>
   /**
@@ -179,7 +177,6 @@ export const projectViewOf = Effect.fnUntraced(function* (store: ViewStore, proj
     below,
     track,
     isChosen: Atom.family((id: Id) => byContent((get) => Option.contains(get(track), id))),
-    hasNotesBelow: Atom.family((id: Id) => byContent((get) => Option.contains(get(clipTrack), id))),
     clip,
     chosenClip,
     chooseClip: (id) => registry.set(clipChosen, id),

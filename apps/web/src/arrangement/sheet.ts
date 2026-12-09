@@ -373,19 +373,24 @@ export const LaneEvent = UiSchema.TaggedEnum({
   /** The clip let go. */
   LetGo: {},
   /** A double click on an empty place of a lane: where it asks for a clip. */
-  DoubleClicked: { spot: LaneSpot }
+  DoubleClickedLane: { spot: LaneSpot },
+  /** A double click on a clip: it asks for its notes. */
+  DoubleClickedClip: { clip: storedId }
 })
 export type LaneEvent = typeof LaneEvent.Type
 
 /**
  * The presses, drags and double clicks on the lanes in `lanes`: the lanes hold the pointer that grabs a clip, so a
  * clip drawn on another lane, or a lane scrolled away, doesn't take it. One clip at a time: while one is held, other
- * presses do nothing.
+ * presses do nothing. A double click is on what it is on: an empty place of a lane, or a clip; on the lanes themselves,
+ * on the clip its last press grabbed, if it did, as a pointer the lanes hold clicks them, not the clip.
  */
 export const lanePointerIn = (lanes: HTMLElement) =>
   Stream.callback<LaneEvent>((queue) => {
     const offer = (event: LaneEvent) => Queue.offerUnsafe(queue, event)
     const held = MutableRef.make(Option.none<Hold>())
+    /** The last press of the main button, by any pointer, with the clip it grabbed; none if it grabbed none. */
+    const grabbed = MutableRef.make(Option.none<{ readonly press: PointerEvent; readonly clip: Id }>())
     const free = () => Option.isNone(MutableRef.get(held))
     const grabOf = ({ target }: PointerEvent) =>
       Option.zipWith(clipAt(target), laneLengthsOf(lanes), (clip, lengths) => ({ ...clip, lengths }))
@@ -407,6 +412,7 @@ export const lanePointerIn = (lanes: HTMLElement) =>
           Option.map(grabOf(press), ({ clip, by, lengths }) => {
             const hold: Hold = { lengths, x: press.clientX, y: press.clientY }
             MutableRef.set(held, Option.some(hold))
+            MutableRef.set(grabbed, Option.some({ press, clip }))
             offer(LaneEvent.Grabbed({ clip, by, at: pointOf(hold) }))
           }),
         moved: ({ clientX, clientY }) => dragged(clientX, clientY),
@@ -415,11 +421,23 @@ export const lanePointerIn = (lanes: HTMLElement) =>
           offer(LaneEvent.LetGo())
         }
       }),
-      listen(lanes, 'pointerdown', ({ button, target }) => {
-        if (button === 0 && free() && Option.isSome(laneAt(target))) offer(LaneEvent.Pressed())
+      listen(lanes, 'pointerdown', (press) => {
+        if (press.button !== 0) return
+        MutableRef.update(
+          grabbed,
+          Option.filter(({ press: grabbing }) => grabbing === press)
+        )
+        if (free() && Option.isSome(laneAt(press.target))) offer(LaneEvent.Pressed())
       }),
       listen(lanes, 'dblclick', (click) =>
-        Option.map(spotOf(click), (spot) => offer(LaneEvent.DoubleClicked({ spot })))
+        Option.map(
+          Option.firstSomeOf([
+            Option.map(spotOf(click), (spot) => LaneEvent.DoubleClickedLane({ spot })),
+            Option.map(clipAt(click.target), ({ clip }) => LaneEvent.DoubleClickedClip({ clip })),
+            Option.map(MutableRef.get(grabbed), ({ clip }) => LaneEvent.DoubleClickedClip({ clip }))
+          ]),
+          offer
+        )
       ),
       // The sheet's scroll moves the lanes under a pointer standing still; it reaches what holds it as it goes down.
       listen(

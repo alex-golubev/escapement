@@ -368,3 +368,41 @@ test("a clip's end dragged makes it longer or shorter by beats, the hint line te
   await page.keyboard.press('ControlOrMeta+z')
   await expect.poll(lengths).toEqual(['1'])
 })
+
+test('a double click on a clip shows its notes in the panel, unfolded, its line naming the track and where the clip starts; so the page opens again; erased, nothing is shown, and undo shows them again', async ({
+  page
+}) => {
+  await page.goto('/')
+  await newProject(page)
+  await page.getByRole('button', { name: 'Add a track', exact: true }).click()
+  await expect(heads(page)).toHaveCount(1)
+  const lane = page.locator('.lanes > .lane')
+  const line = page.getByRole('contentinfo')
+  const panelLine = page.locator('.panel__line')
+  const box = await lane.boundingBox()
+  const bar = await barWidth(page)
+  const [x, y] = [(box?.x ?? 0) + 2.5 * bar, (box?.y ?? 0) + (box?.height ?? 0) / 2]
+
+  await page.mouse.dblclick(x, y)
+  await expect(page.locator('.clip')).toHaveCount(1)
+  await page.getByRole('button', { name: 'Fold the panel', exact: true }).click()
+  await page.mouse.move(x, y)
+  await expect(line).toHaveText(
+    'A clip on Synth: drag to move it, onto another track too; double-click for its notes in the panel; Delete erases it'
+  )
+  await page.mouse.dblclick(x, y)
+  await expect(panelLine).toHaveText('Synth|Notes · 03.01.00')
+  // Unfolded: what opens there is under the line.
+  await expect(page.getByRole('region', { name: 'Synth', exact: true })).toContainText("The clip's notes open here")
+  await expect(page.locator('.clip')).toHaveCount(1)
+
+  await reload(page)
+  await expect(panelLine).toHaveText('Synth|Notes · 03.01.00')
+  await expect(page.locator('.clip')).toHaveCount(1)
+  await page.mouse.click(x, y)
+  await expect(page.locator('.clip[data-chosen]')).toHaveCount(1)
+  await page.keyboard.press('Delete')
+  await expect(panelLine).toHaveText('Nothing chosen')
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect(panelLine).toHaveText('Synth|Notes · 03.01.00')
+})

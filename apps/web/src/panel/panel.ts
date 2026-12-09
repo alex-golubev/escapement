@@ -1,33 +1,41 @@
+import type { Id } from '@escapement/model'
 import { Effect, Option, Schema } from 'effect'
 import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { ChevronDown } from 'lucide'
+import { beatText } from '../components/beats'
 import { Icon } from '../components/icons'
 import { logged } from '../components/logged'
 import { coreShared } from '../queries/core-shared'
 import { ProjectView } from '../services/project-view'
 import { ProjectSession } from '../services/session'
-import { firstView, PanelHeight } from '../services/view-store'
+import { firstView, PanelHeight, Shown } from '../services/view-store'
 import { BorderEvent, BorderInput, keyed, placed } from './border'
 import './panel.css'
 
 /** How high the view has the panel, from the page's first drawing on. */
 export const PanelShared = coreShared('PanelHeight', PanelHeight, (core, get) => get(core(ProjectView).panel))
 
-/** What the panel shows: a track, or a clip's notes; named by the track, the one whose clip it is. */
-export const PanelShows = Schema.Struct({ name: Schema.String, what: Schema.Literals(['Track', 'Notes']) })
+/** What the panel shows: a track, or the notes of a clip from `tick`; named by the track, the one whose clip it is. */
+export const PanelShows = Schema.TaggedUnion({
+  Track: { name: Schema.String },
+  Notes: { name: Schema.String, tick: Schema.Int }
+})
 export type PanelShows = typeof PanelShows.Type
 
 /** What the panel shows; none while nothing is. */
 export const ShowsShared = coreShared('PanelShows', Schema.Option(PanelShows), (core, get) => {
-  const view = core(ProjectView)
-  return Option.all({
-    name: Option.map(
-      Option.flatMap(get(view.track), (track) => get(core(ProjectSession).project.track(track))),
-      ({ name }) => name
-    ),
-    what: Option.map(get(view.below), ({ _tag }) => _tag)
-  })
+  const { project } = core(ProjectSession)
+  const named = (track: Id) => Option.map(get(project.track(track)), ({ name }) => name)
+  return Option.flatMap(get(core(ProjectView).below), (shown) =>
+    Shown.match(shown, {
+      Track: ({ track }) => Option.map(named(track), (name) => PanelShows.cases.Track.make({ name })),
+      Notes: ({ clip }) =>
+        Option.flatMap(get(project.clip(clip)), ({ track, tick }) =>
+          Option.map(named(track), (name) => PanelShows.cases.Notes.make({ name, tick }))
+        )
+    })
+  )
 })
 
 export const PanelMessage = UiSchema.TaggedEnum({
@@ -85,11 +93,19 @@ const placing = ({ placements }: PanelModel, panel: PanelHeight) => {
   }
 }
 
+/** What of its track the panel shows, as its line names it: a clip by where it starts. */
+const whatText = (shows: PanelShows) =>
+  PanelShows.match(shows, { Track: () => 'Devices', Notes: ({ tick }) => `Notes · ${beatText(tick)}` })
+
 /** What opens under the panel's line, for what it shows. */
 const opensHere = (shows: Option.Option<PanelShows>) =>
   Option.match(shows, {
     onNone: () => "A track's devices and a clip's notes open here",
-    onSome: ({ name, what }) => (what === 'Track' ? `${name}'s devices open here` : "The clip's notes open here")
+    onSome: (shows) =>
+      PanelShows.match(shows, {
+        Track: ({ name }) => `${name}'s devices open here`,
+        Notes: () => "The clip's notes open here"
+      })
   })
 
 const borderHint = `Drag to make the panel higher or lower, past its least to fold it; double-click for ${firstView.panel.share}% again`
@@ -173,10 +189,10 @@ export const PanelNoDeps = Html.component({
         h.div.class('panel__line').children(
           ...Option.match(shows, {
             onNone: () => [h.span.class('panel__what').children('Nothing chosen')],
-            onSome: ({ name, what }) => [
-              h.span.class('panel__name').children(name),
+            onSome: (shows) => [
+              h.span.class('panel__name').children(shows.name),
               h.span.class('panel__sep').attr('aria-hidden', 'true').children('|'),
-              h.span.class('panel__what').children(what === 'Track' ? 'Devices' : 'Notes')
+              h.span.class('panel__what').children(whatText(shows))
             ]
           }),
           h.button
