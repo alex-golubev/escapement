@@ -173,8 +173,9 @@ const drawn = (core: Core) =>
       letGo()
     }
     const pressLane = (row: number) => pointerDown(laneAt(row))
+    /** A key on the lanes, as when they have the focus. */
     const key = (key: string) =>
-      element.ownerDocument.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      lanesOf()?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
     /** What has the focus, by its text. */
     const focused = () => element.ownerDocument.activeElement?.textContent
     /** The track whose head the Arrangement was told last has the focus. */
@@ -493,7 +494,7 @@ describe('the Arrangement', () => {
   )
 
   it.live(
-    'a press on a clip chooses it, framed, and on an empty place none; Delete or Backspace erases the chosen clip, a step of undo, which brings it back chosen',
+    'a press on a clip chooses it, framed, and on an empty place none; Delete or Backspace on the lanes erases the chosen clip, even right after the press, a step of undo, which brings it back chosen',
     () =>
       Effect.gen(function* () {
         const core = yield* sessionCore((doc, by) => {
@@ -532,6 +533,13 @@ describe('the Arrangement', () => {
         key('Backspace')
         yield* until(() => ats()[0].length === 1)
         expect(ats()).toEqual([['0'], ['1']])
+        // A key right after a press: it goes after it, on the clip the press chose, not the one chosen before.
+        clickClip(0, '0')
+        yield* until(() => chosenAt()[0] === '0')
+        clickClip(1, '1')
+        key('Delete')
+        yield* until(() => ats()[1].length === 0)
+        expect(ats()).toEqual([['0'], []])
       }).pipe(Effect.scoped)
   )
 
@@ -945,46 +953,30 @@ describe('the sheet', () => {
     })
   )
 
-  it.effect(
-    'Delete or Backspace erases the chosen clip: not in text or a menu, not held down, not with another key',
-    () =>
-      Effect.gen(function* () {
-        const s = yield* HtmlScene.make(ArrangementNoDeps, {})
-        const place = { down: 0, across: 0 }
-        const clip = Id('clip')
-        s.shared(TrackIdsShared, ids(1))
-          .shared(ScrolledToShared, place)
-          .shared(EndShared, 1)
-          .shared(ChosenClipShared, Option.some({ clip, track: Id('track-0'), tick: 0, length: barTicks }))
-          .shared(HeldShared, Option.none())
-          .shared(HasClipsShared, true)
-          .expectMount(
-            SheetScroll({ place, seek: Option.none() }).pipe(
-              Mount.map((event) => ArrangementMessage.Scrolled({ event }))
-            )
-          )
-          .expectMount(HeadFocus().pipe(Mount.map((focused) => ArrangementMessage.Focused({ focused }))))
-          .expectMount(LaneInput().pipe(Mount.map((event) => ArrangementMessage.Pointed({ event }))))
-          .expectMount(DrawPlayhead())
-        ;['Delete', 'Backspace'].forEach((key) => {
-          s.fireDocument('keydown', { key })
-            .expectDefaultPrevented()
-            .expectExact(EraseClip.make({ clip }))
-            .resolve(EraseClip, Component.noop)
-        })
-        ;[
-          { editable: true },
-          { modal: true },
-          { repeat: true },
-          { shift: true },
-          { meta: true },
-          { alt: true }
-        ].forEach((press) => {
-          s.fireDocument('keydown', { key: 'Delete', ...press }).expectIgnored()
-        })
-        // Nothing chosen, nothing erased.
-        s.shared(ChosenClipShared, Option.none()).fireDocument('keydown', { key: 'Delete' }).expectHandled()
-      }).pipe(Effect.scoped)
+  it.effect('the lanes asking for the erase erase the chosen clip; with none chosen, nothing', () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ArrangementNoDeps, {})
+      const place = { down: 0, across: 0 }
+      const clip = Id('clip')
+      s.shared(TrackIdsShared, ids(1))
+        .shared(ScrolledToShared, place)
+        .shared(EndShared, 1)
+        .shared(ChosenClipShared, Option.some({ clip, track: Id('track-0'), tick: 0, length: barTicks }))
+        .shared(HeldShared, Option.none())
+        .shared(HasClipsShared, true)
+        .expectMount(
+          SheetScroll({ place, seek: Option.none() }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event })))
+        )
+        .expectMount(HeadFocus().pipe(Mount.map((focused) => ArrangementMessage.Focused({ focused }))))
+        .expectMount(LaneInput().pipe(Mount.map((event) => ArrangementMessage.Pointed({ event }))))
+        .expectMount(DrawPlayhead())
+        .mounted(LaneInput, LaneEvent.Erased())
+        .expectExact(EraseClip.make({ clip }))
+        .resolve(EraseClip, Component.noop)
+        .shared(ChosenClipShared, Option.none())
+        .mounted(LaneInput, LaneEvent.Erased())
+        .expectNone()
+    }).pipe(Effect.scoped)
   )
 
   it.effect(

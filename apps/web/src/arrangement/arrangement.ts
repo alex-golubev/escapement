@@ -2,7 +2,7 @@ import { Tick } from '@escapement/engine-description'
 import { arrangementEnd, barBeats, barTicks, storedId } from '@escapement/model'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { Command, Component, Mount, UiSchema } from 'effect/ui'
-import { Html, HtmlSubscription } from 'effect/ui/html'
+import { Html } from 'effect/ui/html'
 import { Plus } from 'lucide'
 import { beatText, lengthText } from '../components/beats'
 import { setStyleVar } from '../components/frame-writes'
@@ -222,7 +222,6 @@ const unseen: Sight = {
 export const ArrangementMessage = UiSchema.TaggedEnum({
   ClickedAddTrack: {},
   Pointed: { event: LaneEvent },
-  PressedErase: {},
   Scrolled: { event: SheetEvent },
   Focused: { focused: Schema.Option(Holder) },
   /** The clip a key chose, if one is chosen: the sheet scrolls to it. */
@@ -268,12 +267,12 @@ const keysHint = 'Clips: arrows go from clip to clip, Enter shows its notes in t
  * The tracks' heads on the left, a row each, + Track under them; their lanes with their clips, the bars along the ruler
  * and down the lanes, and the playhead across them, drawn every frame. A double click on a lane adds a clip there,
  * chosen; a press on a clip chooses it, and dragged, it goes by beats onto the track under the pointer, or by its end,
- * its end goes by beats, the hint line telling where; a double click on one shows its notes in the panel; Delete or
- * Backspace erases the chosen one. The lanes are a list of clips to a screen reader, one stop of Tab, the chosen clip
- * the one it is on: the arrows go from clip to clip, Enter shows the notes. The lanes scroll down under the ruler and
- * across under the heads, as far as the view keeps, to `roomBars` past the arrangement's end, and to a clip a key
- * chooses. Only the rows in sight are drawn, and three each way, and the head with the focus wherever it is, and those
- * by it, and the lane of the chosen clip; of their bars, only the pieces in sight, and one each way.
+ * its end goes by beats, the hint line telling where; a double click on one shows its notes in the panel. The lanes are
+ * a list of clips to a screen reader, one stop of Tab, which a press on them gives them too, the chosen clip the one it
+ * is on: the arrows go from clip to clip, Enter shows the notes, Delete or Backspace erases it. The lanes scroll down
+ * under the ruler and across under the heads, as far as the view keeps, to `roomBars` past the arrangement's end, and
+ * to a clip a key chooses. Only the rows in sight are drawn, and three each way, and the head with the focus wherever
+ * it is, and those by it, and the lane of the chosen clip; of their bars, only the pieces in sight, and one each way.
  */
 export const ArrangementNoDeps = Html.component({
   name: 'Arrangement',
@@ -311,9 +310,9 @@ export const ArrangementNoDeps = Html.component({
         DoubleClickedClip: ({ clip }) => $.run(OpenClip.make({ clip })),
         Stepped: ({ step, seen }) =>
           $.run(StepClip.make({ step, seen: Option.getOrElse(seen, () => placed($.reads.place)) })),
-        Opened: () => $.run(...Option.toArray(Option.map($.reads.chosen, ({ clip }) => OpenClip.make({ clip }))))
+        Opened: () => $.run(...Option.toArray(Option.map($.reads.chosen, ({ clip }) => OpenClip.make({ clip })))),
+        Erased: () => $.run(...Option.toArray(Option.map($.reads.chosen, ({ clip }) => EraseClip.make({ clip }))))
       }),
-    PressedErase: ($) => $.run(...Option.toArray(Option.map($.reads.chosen, ({ clip }) => EraseClip.make({ clip })))),
     Scrolled: ($, { event }) =>
       SheetEvent.match(event, {
         Sighted: ({ sight }) => $.evolve({ sight }),
@@ -431,14 +430,7 @@ export const ArrangementNoDeps = Html.component({
           ),
         tracks.length === 0 ? h.p.class('arrangement__none').children('No tracks yet: + Track adds one') : null
       )
-  },
-  // Outside text and menus: there, the keys are theirs.
-  subscriptions: () => [
-    HtmlSubscription.shortcuts([
-      { key: 'Delete', shift: false, message: ArrangementMessage.PressedErase() },
-      { key: 'Backspace', shift: false, message: ArrangementMessage.PressedErase() }
-    ])
-  ]
+  }
 })
 
 export const Arrangement = ArrangementNoDeps.pipe(
