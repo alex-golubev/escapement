@@ -4,6 +4,7 @@ import { KeyValueStore } from 'effect/persistence'
 import { AtomRegistry } from 'effect/reactivity'
 import * as Y from 'yjs'
 import { coreInRegistry } from '../src/queries/core-shared'
+import { clipHoldsLayer } from '../src/services/clip-holds'
 import { type DomainOps, domainOpsLayer } from '../src/services/domain-ops'
 import { ProjectView, projectViewOf } from '../src/services/project-view'
 import { ProjectSession, sessionOf } from '../src/services/session'
@@ -30,7 +31,7 @@ const memoryView = (project: ProjectAtoms) =>
 
 /**
  * The core of a new project as `made` writes it, by a writer other than the page: the page's session of it and its
- * view, its edits and their undo, the turns of its controls.
+ * view, its edits and their undo, the turns of its controls and the clips held on its sheet.
  */
 export const sessionCore = (made: (doc: Y.Doc, by: Writer) => void = () => {}) =>
   Effect.suspend(() => {
@@ -39,7 +40,7 @@ export const sessionCore = (made: (doc: Y.Doc, by: Writer) => void = () => {}) =
     createProject(doc, by)
     made(doc, by)
     return Layer.build(
-      Layer.mergeAll(turnsLayer, coreInRegistry<ProjectSession | DomainOps | ProjectView>()).pipe(
+      Layer.mergeAll(turnsLayer, clipHoldsLayer, coreInRegistry<ProjectSession | DomainOps | ProjectView>()).pipe(
         Layer.provideMerge(
           Layer.mergeAll(
             domainOpsLayer,

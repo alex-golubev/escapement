@@ -1,4 +1,4 @@
-import { byContent, type Id, type ProjectAtoms } from '@escapement/model'
+import { byContent, type ClipPlace, type Id, type ProjectAtoms } from '@escapement/model'
 import { Context, Effect, Equal, FiberSet, Layer, Option } from 'effect'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import { ProjectSession } from './session'
@@ -23,6 +23,12 @@ export interface ProjectView {
    */
   readonly chosenClip: Atom.Atom<Option.Option<Id>>
   readonly chooseClip: (clip: Option.Option<Id>) => void
+  /**
+   * The clip a pointer holds on the sheet, where it goes once let go: this page's alone, as the choice is, and not in the
+   * document until then. None once the clip or that track is gone.
+   */
+  readonly heldClip: Atom.Atom<Option.Option<HeldClip>>
+  readonly holdClip: (held: Option.Option<HeldClip>) => void
   readonly turnTo: (centre: Centre) => void
   /**
    * The track shown in the panel, as a click on its name does, and + for the track it adds: folded, the panel's line
@@ -43,6 +49,11 @@ export interface ProjectView {
   readonly rackScroll: Atom.Atom<number>
   /** The rack scrolled across so many strips. */
   readonly scrollRack: (strips: number) => void
+}
+
+/** A clip held, and where it goes. */
+export interface HeldClip extends ClipPlace {
+  readonly clip: Id
 }
 
 /** Down, in tracks; across, in bars. */
@@ -108,6 +119,13 @@ export const projectViewOf = Effect.fnUntraced(function* (store: ViewStore, proj
   const chosenClip = byContent((get) =>
     Option.filter(get(clipChosen), (id) => Option.isSome(get(project.clip(id))))
   ).pipe(Atom.keepAlive)
+  const clipHeld = Atom.make(Option.none<HeldClip>()).pipe(Atom.keepAlive)
+  const heldClip = byContent((get) =>
+    Option.filter(
+      get(clipHeld),
+      ({ clip, track }) => Option.isSome(get(project.clip(clip))) && Option.isSome(get(project.track(track)))
+    )
+  ).pipe(Atom.keepAlive)
   const placing = (place: (panel: PanelHeight) => PanelHeight) =>
     registry.update(state, (view) => ({ ...view, panel: place(view.panel) }))
   const view: ProjectView = {
@@ -119,6 +137,8 @@ export const projectViewOf = Effect.fnUntraced(function* (store: ViewStore, proj
     clip,
     chosenClip,
     chooseClip: (id) => registry.set(clipChosen, id),
+    heldClip,
+    holdClip: (held) => registry.set(clipHeld, held),
     turnTo: (centre) => registry.update(state, (view) => ({ ...view, centre })),
     show: (id) =>
       registry.update(state, (view) => ({ ...view, below: Option.some(Shown.cases.Track.make({ track: id })) })),

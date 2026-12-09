@@ -29,6 +29,7 @@ import {
   DrawPlayhead,
   EndShared,
   EraseClip,
+  HeldShared,
   roomBars,
   ScrolledToShared,
   ScrollTo,
@@ -36,7 +37,7 @@ import {
 } from '../../src/arrangement/arrangement'
 import { Head, mixText } from '../../src/arrangement/head'
 import { Lane } from '../../src/arrangement/lane'
-import { HeadFocus, type Holder, LaneSpots, type Place, SheetEvent, SheetScroll } from '../../src/arrangement/sheet'
+import { HeadFocus, type Holder, LanePointer, type Place, SheetEvent, SheetScroll } from '../../src/arrangement/sheet'
 import { Panel } from '../../src/panel/panel'
 import { DomainOps } from '../../src/services/domain-ops'
 import { EngineState } from '../../src/services/engine-host'
@@ -120,15 +121,36 @@ const drawn = (core: Core) =>
       Array.from(element.querySelectorAll<HTMLElement>('.clip[data-chosen]'), (clip) =>
         clip.style.getPropertyValue('--at')
       )
-    const pointerDown = (target: Element | null | undefined) =>
-      target?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
-    /** A press on the clip on row `row` starting at `at` bars, or on an empty place of the lane. */
-    const pressClip = (row: number, at: string) =>
-      pointerDown(
-        Array.from(laneAt(row)?.querySelectorAll<HTMLElement>('.clip') ?? []).find(
-          (clip) => clip.style.getPropertyValue('--at') === at
-        )
+    const lanesOf = () => element.querySelector<HTMLElement>('.lanes')
+    /**
+     * The pointer at `x`, `y`, as `type` says: over the lanes, laid out here as rows 64 pixels high and bars as wide,
+     * from the window's top left.
+     */
+    const pointer = (type: string, target: Element | null | undefined, x = 0, y = 0, buttons = 1) => {
+      lanesOf()?.style.setProperty('--row-h', '64px')
+      lanesOf()?.style.setProperty('--bar-w', '64px')
+      return target?.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, buttons, clientX: x, clientY: y })
       )
+    }
+    const pointerDown = (target: Element | null | undefined, x = 0, y = 0) => pointer('pointerdown', target, x, y)
+    const clipOn = (row: number, at: string) =>
+      Array.from(laneAt(row)?.querySelectorAll<HTMLElement>('.clip') ?? []).find(
+        (clip) => clip.style.getPropertyValue('--at') === at
+      )
+    /** A press on the clip on row `row` starting at `at` bars, `x`, `y` from the lanes' top left. */
+    const pressClip = (row: number, at: string, x = 0, y = 0) => pointerDown(clipOn(row, at), x, y)
+    /** The pointer holding a clip moved to `x`, `y`, or let go there. */
+    const drag = (x: number, y: number) => pointer('pointermove', lanesOf(), x, y)
+    const letGo = () => {
+      lanesOf()?.releasePointerCapture(1)
+      lanesOf()?.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 1 }))
+    }
+    /** A press on the clip on row `row` starting at `at` bars, let go at once. */
+    const clickClip = (row: number, at: string) => {
+      pressClip(row, at)
+      letGo()
+    }
     const pressLane = (row: number) => pointerDown(laneAt(row))
     const key = (key: string) =>
       element.ownerDocument.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
@@ -170,7 +192,11 @@ const drawn = (core: Core) =>
       lanes,
       chosenAt,
       pressClip,
+      clickClip,
       pressLane,
+      drag,
+      letGo,
+      lanesOf,
       key
     }
   })
@@ -191,7 +217,7 @@ const panelOf = (core: Core) =>
 const tracksIn = (doc: Y.Doc) => Array.from(doc.getMap('tracks').keys(), (key) => Id(key))
 
 /** What a clip on `track` says of itself. */
-const clipHint = (track: string) => `A clip on ${track}: a click chooses it, Delete erases it`
+const clipHint = (track: string) => `A clip on ${track}: drag to move it, onto another track too; Delete erases it`
 
 describe('the Arrangement', () => {
   it.live("shows what a head's lines say, and the bars numbered along the ruler, their beats marked", () =>
@@ -301,9 +327,9 @@ describe('the Arrangement', () => {
           renameTrack(doc, by, bass, 'Bass')
           addClip(doc, by, { track: bass, tick: Tick(0) })
         })
-        const { lanes, laneAt, chosenAt, pressClip } = yield* drawn(core)
+        const { lanes, laneAt, chosenAt, clickClip } = yield* drawn(core)
         yield* until(() => lanes().length === 1)
-        pressClip(0, '0')
+        clickClip(0, '0')
         yield* until(() => chosenAt().length === 1)
         // Nothing is laid out here: the lane stands at the window's left, its bars as wide as given.
         laneAt(0)?.style.setProperty('--bar-w', '64px')
@@ -328,7 +354,7 @@ describe('the Arrangement', () => {
           addClip(doc, by, { track: bass, tick: Tick(2 * barTicks) })
           addClip(doc, by, { track: keys, tick: Tick(barTicks) })
         })
-        const { lanes, chosenAt, pressClip, pressLane, key } = yield* drawn(core)
+        const { lanes, chosenAt, clickClip, pressLane, key } = yield* drawn(core)
         const ats = () => lanes().map(({ clips }) => clips.map(({ at }) => at))
         const { undo, canUndo } = Context.get(core, DomainOps)
         const registry = Context.get(core, AtomRegistry.AtomRegistry)
@@ -337,16 +363,16 @@ describe('the Arrangement', () => {
         key('Delete')
         expect(registry.get(canUndo)).toBe(false)
 
-        pressClip(0, '2')
+        clickClip(0, '2')
         yield* until(() => chosenAt().length === 1)
         expect(chosenAt()).toEqual(['2'])
-        pressClip(1, '1')
+        clickClip(1, '1')
         yield* until(() => chosenAt()[0] === '1')
         expect(chosenAt()).toEqual(['1'])
         pressLane(0)
         yield* until(() => chosenAt().length === 0)
 
-        pressClip(0, '2')
+        clickClip(0, '2')
         yield* until(() => chosenAt().length === 1)
         key('Delete')
         yield* until(() => ats()[0].length === 1)
@@ -358,6 +384,64 @@ describe('the Arrangement', () => {
         key('Backspace')
         yield* until(() => ats()[0].length === 1)
         expect(ats()).toEqual([['0'], ['1']])
+      }).pipe(Effect.scoped)
+  )
+
+  it.live(
+    'a clip held goes by beats onto the track under the pointer, the line telling where, and undo does nothing meanwhile; let go, it is there, a step of undo; a press let go where it was writes nothing',
+    () =>
+      Effect.gen(function* () {
+        const core = yield* sessionCore((doc, by) => {
+          const [bass] = [addTrack(doc, by), addTrack(doc, by)].map(Option.getOrThrow)
+          renameTrack(doc, by, bass, 'Bass')
+          addClip(doc, by, { track: bass, tick: Tick(0) })
+        })
+        const { lanes, chosenAt, pressClip, drag, letGo, lanesOf, trackAt } = yield* drawn(core)
+        const ats = () => lanes().map(({ clips }) => clips.map(({ at }) => at))
+        const held = () =>
+          Array.from(lanesOf()?.querySelectorAll<HTMLElement>('.clip[data-held]') ?? [], ({ style }) =>
+            style.getPropertyValue('--at')
+          )
+        const told = () => lanesOf()?.getAttribute('data-hint') ?? undefined
+        const ops = Context.get(core, DomainOps)
+        const registry = Context.get(core, AtomRegistry.AtomRegistry)
+        yield* until(() => lanes().length === 2)
+        // A step to undo, which the hold keeps from undo.
+        ops.renameTrack(trackAt(1), 'Keys')
+        yield* until(() => registry.get(ops.canUndo))
+        // Half a bar in and half a row down: rows and bars are 64 pixels.
+        pressClip(0, '0', 32, 32)
+        yield* until(() => told() !== undefined)
+        expect([told(), held(), chosenAt(), registry.get(ops.canUndo), ops.undo()]).toEqual([
+          'To 01.01.00 on Bass',
+          ['0'],
+          ['0'],
+          false,
+          false
+        ])
+        // Down a row and nine beats and a quarter on: the nine.
+        drag(32 + 2.3125 * 64, 96)
+        yield* until(() => told() === 'To 03.02.00 on Keys')
+        expect([ats(), held(), chosenAt()]).toEqual([[[], ['2.25']], ['2.25'], ['2.25']])
+        // Past the start and above the first track: at the start, on it.
+        drag(-500, -500)
+        yield* until(() => told() === 'To 01.01.00 on Bass')
+        expect(ats()).toEqual([['0'], []])
+        drag(32 + 2.25 * 64, 96)
+        yield* until(() => told() === 'To 03.02.00 on Keys')
+        letGo()
+        yield* until(() => told() === undefined)
+        expect([ats(), held(), chosenAt()]).toEqual([[[], ['2.25']], [], ['2.25']])
+        expect(ops.undo()).toBe(true)
+        yield* until(() => ats()[0].length === 1)
+        expect([ats(), chosenAt(), registry.get(ops.canRedo)]).toEqual([[['0'], []], ['0'], true])
+        pressClip(0, '0', 32, 32)
+        yield* until(() => told() === 'To 01.01.00 on Bass')
+        // A sixteenth of a bar: under half a beat.
+        drag(36, 32)
+        letGo()
+        yield* until(() => told() === undefined)
+        expect([ats(), registry.get(ops.canRedo)]).toEqual([[['0'], []], true])
       }).pipe(Effect.scoped)
   )
 
@@ -571,10 +655,11 @@ const sheetDrawn = ({ place = { down: 1.5, across: 20 }, focused = Option.none()
       .shared(ScrolledToShared, place)
       .shared(EndShared, end)
       .shared(ChosenClipShared, Option.none())
+      .shared(HeldShared, Option.none())
       .given({ sight: { rows: { from: 2, to: Option.some(4) }, bars: drawnBars, reach }, focused })
       .expectMount(SheetScroll({ place }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event }))))
       .expectMount(HeadFocus().pipe(Mount.map((focused) => ArrangementMessage.Focused({ focused }))))
-      .expectMount(LaneSpots().pipe(Mount.map((spot) => ArrangementMessage.DoubleClickedLane({ spot }))))
+      .expectMount(LanePointer().pipe(Mount.map((event) => ArrangementMessage.Pointed({ event }))))
       .expectMount(DrawPlayhead())
     const drawn = (component: typeof Head | typeof Lane) =>
       Scene.children(s.view, component).map(({ key, props }) => ({ key, props }))
@@ -621,9 +706,10 @@ describe('the sheet', () => {
           .shared(ScrolledToShared, place)
           .shared(EndShared, 1)
           .shared(ChosenClipShared, Option.some(clip))
+          .shared(HeldShared, Option.none())
           .expectMount(SheetScroll({ place }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event }))))
           .expectMount(HeadFocus().pipe(Mount.map((focused) => ArrangementMessage.Focused({ focused }))))
-          .expectMount(LaneSpots().pipe(Mount.map((spot) => ArrangementMessage.DoubleClickedLane({ spot }))))
+          .expectMount(LanePointer().pipe(Mount.map((event) => ArrangementMessage.Pointed({ event }))))
           .expectMount(DrawPlayhead())
         ;['Delete', 'Backspace'].forEach((key) => {
           s.fireDocument('keydown', { key })
