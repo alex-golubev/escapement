@@ -312,7 +312,7 @@ describe('laneInputIn', () => {
   )
 
   it.live(
-    'an arrow steps the choice that way and Enter asks for the notes, kept from the page; not with Shift, Alt, Ctrl or Cmd or another key; with a clip held, kept from the page, telling nothing',
+    'an arrow steps the choice that way, Enter asks for the notes, Delete or Backspace for the erase, kept from the page; not with Shift, Alt, Ctrl or Cmd or another key; with a clip held, kept from the page, telling nothing',
     () =>
       Effect.gen(function* () {
         const { scroller, lanes, name, pointer, tellings } = yield* lanesTelling()
@@ -322,12 +322,16 @@ describe('laneInputIn', () => {
         const seen = Option.some({ top: 2, bottom: 7, left: 2, right: 10 })
         const key = (key: string, init: KeyboardEventInit = {}) =>
           lanes.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
-        const kept = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter'].map((pressed) => key(pressed))
+        const kept = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', 'Delete', 'Backspace'].map(
+          (pressed) => key(pressed)
+        )
         const passed = [
           key('ArrowLeft', { shiftKey: true }),
           key('ArrowRight', { altKey: true }),
           key('ArrowUp', { ctrlKey: true }),
           key('Enter', { metaKey: true }),
+          key('Delete', { shiftKey: true }),
+          key('Backspace', { metaKey: true }),
           key('a')
         ]
         pointer('pointerdown', name, 125, 52)
@@ -336,14 +340,16 @@ describe('laneInputIn', () => {
         lanes.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 1 }))
         key('ArrowUp')
         expect([kept, passed, held]).toEqual([
-          Array.from({ length: 5 }, () => false),
-          Array.from({ length: 5 }, () => true),
+          Array.from({ length: 7 }, () => false),
+          Array.from({ length: 7 }, () => true),
           // Held, kept from the page too: its scroll would move the clip.
           false
         ])
-        expect(yield* tellings(8)).toEqual([
+        expect(yield* tellings(10)).toEqual([
           ...(['left', 'right', 'up', 'down'] as const).map((step) => LaneEvent.Stepped({ step, seen })),
           LaneEvent.Opened(),
+          LaneEvent.Erased(),
+          LaneEvent.Erased(),
           LaneEvent.Grabbed({ clip: Id('c'), by: 'whole', at: { row: 0.5, bar: 0.5 } }),
           LaneEvent.LetGo(),
           LaneEvent.Stepped({ step: 'up', seen })

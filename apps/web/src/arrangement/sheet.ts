@@ -478,7 +478,9 @@ export const LaneEvent = UiSchema.TaggedEnum({
   /** An arrow key, or the focus come by the keys: the choice of a clip stepped, from what of the sheet is in sight. */
   Stepped: { step: ClipStep, seen: Schema.Option(InSight) },
   /** Enter: the chosen clip's notes asked for. */
-  Opened: {}
+  Opened: {},
+  /** Delete or Backspace: the chosen clip to erase. */
+  Erased: {}
 })
 export type LaneEvent = typeof LaneEvent.Type
 
@@ -490,15 +492,23 @@ const arrowSteps: Record.ReadonlyRecord<string, ClipStep> = {
   ArrowDown: 'down'
 }
 
+/** What the other keys on the lanes tell. */
+const keyEvents: Record.ReadonlyRecord<string, LaneEvent> = {
+  Enter: LaneEvent.Opened(),
+  Delete: LaneEvent.Erased(),
+  Backspace: LaneEvent.Erased()
+}
+
 /**
  * What a key on the lanes tells, with none of Shift, Alt, Ctrl or Cmd held: an arrow, a step from what is `seen` now;
- * Enter, the notes.
+ * Enter, the notes; Delete or Backspace, the erase. They come in their order with the pointer's: a key never goes before
+ * the press that chose the clip it acts on.
  */
 const keyed = (press: KeyboardEvent, seen: () => Option.Option<InSight>) =>
   Option.filter(
     Option.orElse(
       Option.map(Record.get(arrowSteps, press.key), (step) => LaneEvent.Stepped({ step, seen: seen() })),
-      () => Option.liftPredicate(LaneEvent.Opened(), () => press.key === 'Enter')
+      () => Record.get(keyEvents, press.key)
     ),
     () => !(press.shiftKey || press.altKey || press.ctrlKey || press.metaKey)
   )
