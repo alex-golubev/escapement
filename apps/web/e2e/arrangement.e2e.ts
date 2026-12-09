@@ -329,3 +329,42 @@ test('a clip dragged goes by beats onto the track under the pointer, the hint li
   await page.keyboard.press('ControlOrMeta+Shift+z')
   await expect.poll(ats).toEqual([[], ['1.25']])
 })
+
+test("a clip's end dragged makes it longer or shorter by beats, the hint line telling how long; let go, it stays so, and undo takes it back", async ({
+  page
+}) => {
+  await page.goto('/')
+  await newProject(page)
+  await page.getByRole('button', { name: 'Add a track', exact: true }).click()
+  await expect(heads(page)).toHaveCount(1)
+  const lane = page.locator('.lanes > .lane')
+  const line = page.getByRole('contentinfo')
+  /** How long the lane's clips are, in bars. */
+  const lengths = () =>
+    lane.evaluateAll((all) =>
+      all.flatMap((lane) =>
+        Array.from(lane.querySelectorAll<HTMLElement>('.clip'), (clip) => clip.style.getPropertyValue('--length'))
+      )
+    )
+  const box = await lane.boundingBox()
+  const bar = await barWidth(page)
+  const y = (box?.y ?? 0) + (box?.height ?? 0) / 2
+
+  await page.mouse.dblclick((box?.x ?? 0) + bar / 2, y)
+  await expect.poll(lengths).toEqual(['1'])
+  // On its end, just inside the box's right edge.
+  const end = await page.locator('.clip__end').boundingBox()
+  const x = (end?.x ?? 0) + (end?.width ?? 0) / 2
+  await page.mouse.move(x, y)
+  await expect(line).toHaveText("Drag the clip's end: longer or shorter, by beats")
+  await page.mouse.down()
+  // Six beats on.
+  await page.mouse.move(x + 1.5 * bar, y, { steps: 5 })
+  await expect(line).toHaveText('Length: 2 bars 2 beats, to 03.03.00')
+  await expect.poll(lengths).toEqual(['2.5'])
+  await page.mouse.up()
+  await expect(line).not.toHaveText(/^Length/)
+  await expect.poll(lengths).toEqual(['2.5'])
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect.poll(lengths).toEqual(['1'])
+})

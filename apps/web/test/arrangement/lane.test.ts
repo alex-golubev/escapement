@@ -38,30 +38,38 @@ describe('a lane', () => {
       })
   )
 
-  it.effect('names each clip by its ID for the sheet, frames the chosen one and lifts the one held', () =>
-    Effect.map(HtmlScene.make(Lane, { track: Id('bass'), row: 0, bars: { from: 0, to: Option.none() } }), (s) => {
-      s.shared(
-        TrackLaneShared,
-        Option.some({
-          name: 'Bass',
-          colour: '#fff',
-          heard: true,
-          clips: [clip('first', 0, 1), clip('second', 2, 1), clip('third', 4, 1)],
-          chosen: Option.some(Id('second')),
-          held: Option.some(Id('third'))
-        })
-      )
-      expect(
-        Locator.all(s.root, Locator.className('clip')).map(({ attrs }) => [
-          attrs?.['data-clip'],
-          attrs?.['data-chosen'],
-          attrs?.['data-held']
+  it.effect(
+    'names each clip by its ID for the sheet, an end to drag in each; frames the chosen one, tells by what one is held',
+    () =>
+      Effect.map(HtmlScene.make(Lane, { track: Id('bass'), row: 0, bars: { from: 0, to: Option.none() } }), (s) => {
+        s.shared(
+          TrackLaneShared,
+          Option.some({
+            name: 'Bass',
+            colour: '#fff',
+            heard: true,
+            clips: [clip('first', 0, 1), clip('second', 2, 1), clip('third', 4, 1)],
+            chosen: Option.some(Id('second')),
+            held: Option.some({ id: Id('third'), by: 'end' })
+          })
+        )
+        expect(
+          Locator.all(s.root, Locator.className('clip')).map(({ attrs }) => [
+            attrs?.['data-clip'],
+            attrs?.['data-chosen'],
+            attrs?.['data-held']
+          ])
+        ).toEqual([
+          ['first', undefined, undefined],
+          ['second', '', undefined],
+          ['third', undefined, 'end']
         ])
-      ).toEqual([
-        ['first', undefined, undefined],
-        ['second', '', undefined],
-        ['third', undefined, '']
-      ])
-    })
+        expect(
+          Locator.all(s.root, Locator.className('clip__end')).map(({ attrs }) => [
+            attrs?.['data-clip-end'],
+            attrs?.['data-hint']
+          ])
+        ).toEqual(Array.from({ length: 3 }, () => ['', "Drag the clip's end: longer or shorter, by beats"]))
+      })
   )
 })

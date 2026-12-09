@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest'
-import { lastTick, Tick, ticksPerQuarter } from '@escapement/engine-description'
+import { Tick, ticksPerQuarter } from '@escapement/engine-description'
 import {
   addClip,
   addTrack,
@@ -7,45 +7,90 @@ import {
   deleteTrack,
   eraseClips,
   Id,
+  latestEnd,
   moveClip,
   newWriter,
+  resizeClip,
   readProject,
   renameTrack
 } from '@escapement/model'
 import { Context, Effect, Exit, Option, Scope } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
-import { ClipHolds, heldAt } from '../../src/services/clip-holds'
+import { ClipHolds, type Grabbed, heldAt } from '../../src/services/clip-holds'
 import { DomainOps } from '../../src/services/domain-ops'
-import { ProjectView } from '../../src/services/project-view'
+import { type HeldTo, heldOver, ProjectView } from '../../src/services/project-view'
 import { ProjectSession } from '../../src/services/session'
 import { sessionCore } from '../core'
 
 describe('heldAt', () => {
   const [a, b, c] = [Id('a'), Id('b'), Id('c')]
-  /** A bar long from the second bar, grabbed half a row down, in the middle of the bar. */
-  const grabbed = { from: Tick(barTicks), length: barTicks, grab: { row: 0.5, bar: 1.5 } }
-  const at = (row: number, bar: number) => heldAt([a, b, c], grabbed, { row, bar })
-  const trackAt = (row: number) => Option.map(at(row, 1.5), ({ track }) => track)
-  const tickAt = (bar: number) => Option.map(at(0.5, bar), ({ tick }) => tick)
+  const beat = ticksPerQuarter
+  /** Whole, a bar long from the second bar, grabbed half a row down, in the middle of the bar. */
+  const grabbed: Grabbed = { by: 'whole', from: Tick(barTicks), length: barTicks, grab: { row: 0.5, bar: 1.5 } }
+  const at = (row: number, bar: number, from = grabbed) => heldAt([a, b, c], from, { row, bar })
+  const whole = (track: Id, tick: number) => Option.some<HeldTo>({ by: 'whole', track, tick })
+  const ending = (end: number) => Option.some<HeldTo>({ by: 'end', end })
 
-  it('onto the track under the pointer, the first above them and the last below; none with no track', () => {
-    expect([trackAt(0), trackAt(1.99), trackAt(2), trackAt(-3), trackAt(7)]).toEqual([a, b, c, a, c].map(Option.some))
+  it('whole, onto the track under the pointer, the first above them and the last below; none with no track', () => {
+    expect([at(0, 1.5), at(1.99, 1.5), at(2, 1.5), at(-3, 1.5), at(7, 1.5)]).toEqual(
+      [a, b, c, a, c].map((track) => whole(track, barTicks))
+    )
     expect(heldAt([], grabbed, { row: 0, bar: 0 })).toEqual(Option.none())
   })
 
-  it('on a beat, as many whole beats on from its own as the pointer went, alike either way; kept in time', () => {
-    // A beat and a half on, half a beat each way, under half each way.
-    expect([1.875, 1.625, 1.375, 1.6, 1.4].map(tickAt)).toEqual(
-      [barTicks + barTicks / 2, barTicks + barTicks / 4, barTicks - barTicks / 4, barTicks, barTicks].map(Option.some)
+  it('whole, on a beat, as many whole beats on from its own as the pointer went, alike either way; not before the start', () => {
+    // A beat and a half on, half a beat each way, under half each way, far back.
+    expect([1.875, 1.625, 1.375, 1.6, 1.4, -100].map((bar) => at(0.5, bar))).toEqual(
+      [barTicks + 2 * beat, barTicks + beat, barTicks - beat, barTicks, barTicks, 0].map((tick) => whole(a, tick))
     )
-    expect([tickAt(-100), tickAt(2e6)]).toEqual(
-      [0, Math.floor((lastTick + 1 - barTicks) / ticksPerQuarter) * ticksPerQuarter].map(Option.some)
+    // Off a beat, from the nearest.
+    expect(at(0.5, 1.75, { ...grabbed, from: Tick(barTicks + beat / 3) })).toEqual(whole(a, barTicks + beat))
+  })
+
+  it('by its end, its end on a beat, as many whole beats on from its own as the pointer went, alike either way', () => {
+    const end: Grabbed = { ...grabbed, by: 'end' }
+    expect([1.875, 1.125, 1.6].map((bar) => at(2.5, bar, end))).toEqual(
+      [2 * barTicks + 2 * beat, 2 * barTicks - 2 * beat, 2 * barTicks].map(ending)
     )
-    // Off a beat, on the nearest.
-    const off = { ...grabbed, from: Tick(barTicks + ticksPerQuarter / 3) }
-    expect(Option.map(heldAt([a], off, { row: 0, bar: 1.75 }), ({ tick }) => tick)).toEqual(
-      Option.some(barTicks + ticksPerQuarter)
+    // An end off a beat, from the nearest.
+    expect(at(2.5, 1.75, { ...end, length: barTicks + beat / 3 })).toEqual(ending(2 * barTicks + beat))
+  })
+})
+
+describe('heldOver', () => {
+  const [a, b, clip] = [Id('a'), Id('b'), Id('c')]
+  const beat = ticksPerQuarter
+  /** A bar long on `a` from the second bar, as the document has it. */
+  const live = { track: a, tick: Tick(barTicks), length: barTicks }
+
+  it('held whole, onto the track and from the tick asked, as long as the clip is now; kept in time', () => {
+    expect(heldOver(clip, { by: 'whole', track: b, tick: 3 * barTicks }, { ...live, length: 2 * barTicks })).toEqual({
+      clip,
+      by: 'whole',
+      track: b,
+      tick: 3 * barTicks,
+      length: 2 * barTicks
+    })
+    expect(heldOver(clip, { by: 'whole', track: b, tick: latestEnd }, live).tick).toBe(
+      Math.floor((latestEnd - barTicks) / beat) * beat
     )
+  })
+
+  it("by its end, where the clip is now, up to the end asked: a beat past its start's beat at least, kept in time", () => {
+    const length = (end: number, from = live) => heldOver(clip, { by: 'end', end }, from).length
+    expect(heldOver(clip, { by: 'end', end: 3 * barTicks }, live)).toEqual({
+      clip,
+      by: 'end',
+      track: a,
+      tick: barTicks,
+      length: 2 * barTicks
+    })
+    expect([length(0), length(2 * latestEnd)]).toEqual([beat, Math.floor(latestEnd / beat) * beat - barTicks])
+    // A start off a beat: to the beat after it at the least; past the last beat in time, to the end of time.
+    expect([
+      length(0, { ...live, tick: Tick(barTicks + beat / 3) }),
+      length(0, { ...live, tick: Tick(latestEnd - 100) })
+    ]).toEqual([beat - beat / 3, 100])
   })
 })
 
@@ -86,6 +131,9 @@ const holding = Effect.gen(function* () {
     second: second.id,
     placed,
     held: () => registry.get(view.heldClip),
+    /** How long the clip plays, as the document has it. */
+    lengthOf: (clip: Id) =>
+      Option.map(registry.get(Context.get(core, ProjectSession).project.arrangementClip(clip)), ({ length }) => length),
     chosen: () => registry.get(view.chosenClip),
     canUndo: () => registry.get(ops.canUndo)
   }
@@ -99,15 +147,18 @@ describe('a clip hold', () => {
         const { core, ops, bass, keys, first, second, placed, held, chosen, canUndo } = yield* holding
         const hold = yield* Context.get(core, ClipHolds).hold
         const before = placed()
-        yield* hold.grab(first, { row: 0.5, bar: 0.5 })
+        yield* hold.grab(first, 'whole', { row: 0.5, bar: 0.5 })
         expect([chosen(), held(), canUndo(), ops.undo()]).toEqual([
           Option.some(first),
-          Option.some({ clip: first, track: bass, tick: 0 }),
+          Option.some({ clip: first, by: 'whole', track: bass, tick: 0, length: barTicks }),
           false,
           false
         ])
         yield* hold.drag({ row: 1.5, bar: 2.75 })
-        expect([held(), placed()]).toEqual([Option.some({ clip: first, track: keys, tick: 2.25 * barTicks }), before])
+        expect([held(), placed()]).toEqual([
+          Option.some({ clip: first, by: 'whole', track: keys, tick: 2.25 * barTicks, length: barTicks }),
+          before
+        ])
         yield* hold.letGo
         expect([held(), canUndo()]).toEqual([Option.none(), true])
         expect(placed()).toEqual([
@@ -123,16 +174,70 @@ describe('a clip hold', () => {
   )
 
   it.effect(
+    'held by its end, it goes longer or shorter by beats where it is, the document as it was; let go, its length is written, one step; a press on it alone writes nothing',
+    () =>
+      Effect.gen(function* () {
+        const { core, ops, bass, first, second, held, lengthOf, canUndo } = yield* holding
+        const hold = yield* Context.get(core, ClipHolds).hold
+        yield* hold.grab(first, 'end', { row: 0.5, bar: 0.95 })
+        expect(held()).toEqual(Option.some({ clip: first, by: 'end', track: bass, tick: 0, length: barTicks }))
+        // Down a track and two beats on: only the end goes.
+        yield* hold.drag({ row: 1.5, bar: 1.45 })
+        expect([held(), lengthOf(first)]).toEqual([
+          Option.some({ clip: first, by: 'end', track: bass, tick: 0, length: barTicks + barTicks / 2 }),
+          Option.some(barTicks)
+        ])
+        yield* hold.letGo
+        expect([held(), lengthOf(first), canUndo()]).toEqual([
+          Option.none(),
+          Option.some(barTicks + barTicks / 2),
+          true
+        ])
+        expect(ops.undo()).toBe(true)
+        expect(lengthOf(first)).toEqual(Option.some(barTicks))
+        yield* hold.grab(second, 'end', { row: 0.5, bar: 2.95 })
+        yield* hold.letGo
+        // Only the name is left to undo: nothing was written.
+        expect([canUndo(), ops.undo(), canUndo()]).toEqual([true, true, false])
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    'held, a clip is where the document has it now: moved elsewhere while held by its end, it still ends where the pointer asks; resized elsewhere while held whole, it is as long',
+    () =>
+      Effect.gen(function* () {
+        const { core, doc, bass, keys, first, held, lengthOf } = yield* holding
+        const hold = yield* Context.get(core, ClipHolds).hold
+        yield* hold.grab(first, 'end', { row: 0.5, bar: 0.95 })
+        yield* hold.drag({ row: 0.5, bar: 1.45 })
+        moveClip(doc, elsewhere, first, { track: keys, tick: Tick(barTicks / 2) })
+        expect(held()).toEqual(
+          Option.some({ clip: first, by: 'end', track: keys, tick: barTicks / 2, length: barTicks })
+        )
+        yield* hold.letGo
+        expect(lengthOf(first)).toEqual(Option.some(barTicks))
+        yield* hold.grab(first, 'whole', { row: 1.5, bar: 0.75 })
+        yield* hold.drag({ row: 0.5, bar: 1.75 })
+        resizeClip(doc, elsewhere, first, 2 * barTicks)
+        expect(held()).toEqual(
+          Option.some({ clip: first, by: 'whole', track: bass, tick: 1.5 * barTicks, length: 2 * barTicks })
+        )
+        yield* hold.letGo
+        expect(lengthOf(first)).toEqual(Option.some(2 * barTicks))
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect(
     'a grab while a clip is held lets go of it first, written; a clip not live is chosen, not held, and no action opens',
     () =>
       Effect.gen(function* () {
         const { core, bass, keys, first, second, placed, held, chosen, canUndo } = yield* holding
         const hold = yield* Context.get(core, ClipHolds).hold
-        yield* hold.grab(first, { row: 0.5, bar: 0.5 })
+        yield* hold.grab(first, 'whole', { row: 0.5, bar: 0.5 })
         yield* hold.drag({ row: 1.5, bar: 0.5 })
-        yield* hold.grab(second, { row: 0.5, bar: 2.5 })
+        yield* hold.grab(second, 'whole', { row: 0.5, bar: 2.5 })
         expect([held(), chosen(), placed()]).toEqual([
-          Option.some({ clip: second, track: bass, tick: 2 * barTicks }),
+          Option.some({ clip: second, by: 'whole', track: bass, tick: 2 * barTicks, length: barTicks }),
           Option.some(second),
           [
             { id: first, track: keys, tick: 0 },
@@ -140,7 +245,7 @@ describe('a clip hold', () => {
           ]
         ])
         yield* hold.letGo
-        yield* hold.grab(Id('nobody'), { row: 0.5, bar: 0.5 })
+        yield* hold.grab(Id('nobody'), 'whole', { row: 0.5, bar: 0.5 })
         expect([held(), chosen(), canUndo()]).toEqual([Option.none(), Option.none(), true])
       }).pipe(Effect.scoped)
   )
@@ -151,14 +256,14 @@ describe('a clip hold', () => {
       Effect.gen(function* () {
         const { core, doc, ops, bass, keys, first, second, placed, held, canUndo } = yield* holding
         const hold = yield* Context.get(core, ClipHolds).hold
-        yield* hold.grab(first, { row: 0.5, bar: 0.5 })
+        yield* hold.grab(first, 'whole', { row: 0.5, bar: 0.5 })
         moveClip(doc, elsewhere, first, { track: keys, tick: Tick(4 * barTicks) })
         yield* hold.letGo
         expect(placed()).toEqual([
           { id: second, track: bass, tick: 2 * barTicks },
           { id: first, track: keys, tick: 4 * barTicks }
         ])
-        yield* hold.grab(second, { row: 0.5, bar: 2.5 })
+        yield* hold.grab(second, 'whole', { row: 0.5, bar: 2.5 })
         yield* hold.drag({ row: 1.5, bar: 5.5 })
         yield* hold.drag({ row: 0.5, bar: 2.5 })
         yield* hold.letGo
@@ -172,12 +277,14 @@ describe('a clip hold', () => {
     Effect.gen(function* () {
       const { core, bass, keys, first, second, placed, held } = yield* holding
       const [one, other] = [yield* Context.get(core, ClipHolds).hold, yield* Context.get(core, ClipHolds).hold]
-      yield* one.grab(first, { row: 0.5, bar: 0.5 })
+      yield* one.grab(first, 'whole', { row: 0.5, bar: 0.5 })
       yield* one.drag({ row: 1.5, bar: 0.5 })
-      yield* other.grab(second, { row: 0.5, bar: 2.5 })
+      yield* other.grab(second, 'whole', { row: 0.5, bar: 2.5 })
       yield* one.drag({ row: 1.5, bar: 5.5 })
       yield* one.letGo
-      expect(held()).toEqual(Option.some({ clip: second, track: bass, tick: 2 * barTicks }))
+      expect(held()).toEqual(
+        Option.some({ clip: second, by: 'whole', track: bass, tick: 2 * barTicks, length: barTicks })
+      )
       yield* other.drag({ row: 1.5, bar: 3.5 })
       yield* other.letGo
       expect(placed()).toEqual([
@@ -193,12 +300,12 @@ describe('a clip hold', () => {
       Effect.gen(function* () {
         const { core, doc, ops, keys, first, second, placed, held, canUndo } = yield* holding
         const hold = yield* Context.get(core, ClipHolds).hold
-        yield* hold.grab(first, { row: 0.5, bar: 0.5 })
+        yield* hold.grab(first, 'whole', { row: 0.5, bar: 0.5 })
         eraseClips(doc, elsewhere, [first])
         expect(held()).toEqual(Option.none())
         yield* hold.letGo
         expect([canUndo(), placed().map(({ id }) => id)]).toEqual([true, [second]])
-        yield* hold.grab(second, { row: 0.5, bar: 2.5 })
+        yield* hold.grab(second, 'whole', { row: 0.5, bar: 2.5 })
         yield* hold.drag({ row: 1.5, bar: 2.5 })
         deleteTrack(doc, elsewhere, keys)
         expect(held()).toEqual(Option.none())
@@ -216,11 +323,11 @@ describe('a clip hold', () => {
         const before = placed()
         const scope = yield* Scope.make()
         const hold = yield* Scope.provide(Context.get(core, ClipHolds).hold, scope)
-        yield* hold.grab(first, { row: 0.5, bar: 0.5 })
+        yield* hold.grab(first, 'whole', { row: 0.5, bar: 0.5 })
         yield* hold.drag({ row: 1.5, bar: 3.5 })
         yield* Scope.close(scope, Exit.void)
         expect([held(), placed(), canUndo()]).toEqual([Option.none(), before, true])
-        yield* hold.grab(first, { row: 0.5, bar: 0.5 })
+        yield* hold.grab(first, 'whole', { row: 0.5, bar: 0.5 })
         yield* hold.drag({ row: 1.5, bar: 1.5 })
         yield* hold.letGo
         expect([held(), placed(), canUndo()]).toEqual([Option.none(), before, true])

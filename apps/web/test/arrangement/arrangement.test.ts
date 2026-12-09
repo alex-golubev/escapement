@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from '@effect/vitest'
-import { newTrackVolume, Tick } from '@escapement/engine-description'
+import { newTrackVolume, Tick, ticksPerQuarter } from '@escapement/engine-description'
 import {
   addClip,
   addTrack,
@@ -30,6 +30,7 @@ import {
   EndShared,
   EraseClip,
   HeldShared,
+  lengthText,
   roomBars,
   ScrolledToShared,
   ScrollTo,
@@ -140,6 +141,9 @@ const drawn = (core: Core) =>
       )
     /** A press on the clip on row `row` starting at `at` bars, `x`, `y` from the lanes' top left. */
     const pressClip = (row: number, at: string, x = 0, y = 0) => pointerDown(clipOn(row, at), x, y)
+    /** A press on the end of the clip on row `row` starting at `at` bars, `x`, `y` from the lanes' top left. */
+    const pressEnd = (row: number, at: string, x = 0, y = 0) =>
+      pointerDown(clipOn(row, at)?.querySelector('.clip__end'), x, y)
     /** The pointer holding a clip moved to `x`, `y`, or let go there. */
     const drag = (x: number, y: number) => pointer('pointermove', lanesOf(), x, y)
     const letGo = () => {
@@ -192,6 +196,7 @@ const drawn = (core: Core) =>
       lanes,
       chosenAt,
       pressClip,
+      pressEnd,
       clickClip,
       pressLane,
       drag,
@@ -442,6 +447,44 @@ describe('the Arrangement', () => {
         letGo()
         yield* until(() => told() === undefined)
         expect([ats(), registry.get(ops.canRedo)]).toEqual([[['0'], []], true])
+      }).pipe(Effect.scoped)
+  )
+
+  it.live(
+    'a clip held by its end goes longer or shorter by beats where it is, the line telling how long and to where; let go, it is so long, a step of undo',
+    () =>
+      Effect.gen(function* () {
+        const core = yield* sessionCore((doc, by) => {
+          const bass = Option.getOrThrow(addTrack(doc, by))
+          addClip(doc, by, { track: bass, tick: Tick(barTicks) })
+        })
+        const { lanes, chosenAt, pressEnd, drag, letGo, lanesOf } = yield* drawn(core)
+        const lengths = () => lanes().map(({ clips }) => clips.map(({ length }) => length))
+        const heldBy = () => [
+          lanesOf()?.querySelector('.clip')?.getAttribute('data-held'),
+          lanesOf()?.getAttribute('data-held')
+        ]
+        const told = () => lanesOf()?.getAttribute('data-hint') ?? undefined
+        const ops = Context.get(core, DomainOps)
+        yield* until(() => lanes().length === 1)
+        // By its end, a bar long from the second bar: rows and bars are 64 pixels.
+        pressEnd(0, '1', 126, 32)
+        yield* until(() => told() !== undefined)
+        expect([told(), heldBy(), chosenAt()]).toEqual(['Length: 1 bar, to 03.01.00', ['end', 'end'], ['1']])
+        // Down a row and six beats and a quarter on: six, on its own track.
+        drag(126 + 1.5625 * 64, 96)
+        yield* until(() => told() === 'Length: 2 bars 2 beats, to 04.03.00')
+        expect(lengths()).toEqual([['2.5']])
+        // Far back: a beat long.
+        drag(-500, 32)
+        yield* until(() => told() === 'Length: 1 beat, to 02.02.00')
+        drag(126 + 0.25 * 64, 32)
+        yield* until(() => told() === 'Length: 1 bar 1 beat, to 03.02.00')
+        letGo()
+        yield* until(() => told() === undefined)
+        expect([lengths(), heldBy()]).toEqual([[['1.25']], [null, null]])
+        expect(ops.undo()).toBe(true)
+        yield* until(() => lengths()[0][0] === '1')
       }).pipe(Effect.scoped)
   )
 
@@ -781,6 +824,20 @@ describe('the sheet', () => {
         )
       })
   )
+})
+
+describe('lengthText', () => {
+  it('a length as bars and beats: the beats it reaches into, from the one it starts in', () => {
+    const beat = ticksPerQuarter
+    expect([
+      lengthText(0, beat),
+      lengthText(barTicks, 6 * beat),
+      lengthText(0, 2 * barTicks),
+      lengthText(barTicks + beat / 3, (2 * beat) / 3),
+      lengthText(beat / 2, beat),
+      lengthText(barTicks, beat / 3)
+    ]).toEqual(['1 beat', '1 bar 2 beats', '2 bars', '1 beat', '2 beats', '1 beat'])
+  })
 })
 
 describe('mixText', () => {

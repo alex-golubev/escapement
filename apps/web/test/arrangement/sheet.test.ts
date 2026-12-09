@@ -150,12 +150,12 @@ describe('barAt', () => {
 
 /**
  * Lanes 64 pixels a row and 50 a bar, at 100 from the window's left and 20 from its top until scrolled, in a scroller:
- * a lane of track `a` with a clip `c`; what they tell, in order.
+ * a lane of track `a` with a clip `c`, an end to drag in it; what they tell, in order.
  */
 const lanesTelling = (laidOut = true) =>
   Effect.gen(function* () {
     const scroller = document.createElement('div')
-    scroller.innerHTML = `<div class="lanes" style="${laidOut ? '--row-h: 64px; --bar-w: 50px' : ''}"><div data-lane="a" style="--bar-w: 50px"><div class="clip" data-clip="c"><span>a</span></div></div></div>`
+    scroller.innerHTML = `<div class="lanes" style="${laidOut ? '--row-h: 64px; --bar-w: 50px' : ''}"><div data-lane="a" style="--bar-w: 50px"><div class="clip" data-clip="c"><span>a</span><span data-clip-end></span></div></div></div>`
     document.body.append(scroller)
     yield* Effect.addFinalizer(() => Effect.sync(() => scroller.remove()))
     const found = <E extends Element>(selector: string) =>
@@ -180,6 +180,7 @@ const lanesTelling = (laidOut = true) =>
       lane: found('[data-lane]'),
       clip: found('.clip'),
       name: found('.clip span'),
+      end: found('[data-clip-end]'),
       rect,
       pointer,
       tellings
@@ -206,13 +207,21 @@ describe('lanePointerIn', () => {
         scroller.dispatchEvent(new Event('scroll'))
         pointer('pointerdown', lane, 300, 52)
         expect(yield* tellings(5)).toEqual([
-          LaneEvent.Grabbed({ clip: Id('c'), at: { row: 0.5, bar: 0.5 } }),
+          LaneEvent.Grabbed({ clip: Id('c'), by: 'whole', at: { row: 0.5, bar: 0.5 } }),
           LaneEvent.Dragged({ at: { row: 1, bar: 1.5 } }),
           LaneEvent.Dragged({ at: { row: 2, bar: 2.5 } }),
           LaneEvent.LetGo(),
           LaneEvent.Pressed()
         ])
       }).pipe(Effect.scoped)
+  )
+
+  it.live('a press on its end grabs a clip by its end', () =>
+    Effect.gen(function* () {
+      const { end, pointer, tellings } = yield* lanesTelling()
+      pointer('pointerdown', end, 145, 52)
+      expect(yield* tellings(1)).toEqual([LaneEvent.Grabbed({ clip: Id('c'), by: 'end', at: { row: 0.5, bar: 0.9 } })])
+    }).pipe(Effect.scoped)
   )
 
   it.live(
