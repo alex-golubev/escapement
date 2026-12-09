@@ -1,5 +1,5 @@
 import { Tick, ticksPerQuarter } from '@escapement/engine-description'
-import { arrangementEnd, barTicks, storedId } from '@escapement/model'
+import { arrangementEnd, barBeats, barTicks, storedId } from '@escapement/model'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Html, HtmlSubscription } from 'effect/ui/html'
@@ -33,8 +33,6 @@ import './arrangement.css'
 
 /** Bars past the arrangement's end on the sheet: room for what comes next. */
 export const roomBars = 16
-
-const barBeats = barTicks / ticksPerQuarter
 
 /** A bar's number on the ruler, from 0, written as where it starts: `01.01.00`. */
 export const barText = (bar: number) => beatText(bar * barTicks)

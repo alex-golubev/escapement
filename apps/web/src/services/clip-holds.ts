@@ -1,5 +1,5 @@
 import { type Tick, ticksPerQuarter } from '@escapement/engine-description'
-import { barTicks, type Id, type ProjectAtoms } from '@escapement/model'
+import { barBeats, type Id, type ProjectAtoms } from '@escapement/model'
 import { Array, Context, Effect, Equal, Function, Layer, MutableRef, Number, Option, Schema, type Scope } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
 import { DomainOps } from './domain-ops'
@@ -17,8 +17,6 @@ export interface Grabbed {
   readonly length: number
   readonly grab: SheetPoint
 }
-
-const barBeats = barTicks / ticksPerQuarter
 
 /** To the nearest whole number, a half away from 0: as far one way rounds as far as the other. */
 const rounded = (value: number) => Math.sign(value) * Math.round(Math.abs(value))
