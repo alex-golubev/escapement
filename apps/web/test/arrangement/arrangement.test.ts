@@ -25,20 +25,37 @@ import {
   Arrangement,
   ArrangementMessage,
   ArrangementNoDeps,
+  ChooseClip,
+  ChosenClip,
   ChosenClipShared,
   DrawPlayhead,
   EndShared,
   EraseClip,
+  HasClipsShared,
   HeldShared,
-  lengthText,
+  HoldClip,
+  HoldStep,
+  OpenClip,
   roomBars,
   ScrolledToShared,
   ScrollTo,
+  StepClip,
   TrackIdsShared
 } from '../../src/arrangement/arrangement'
 import { Head, mixText } from '../../src/arrangement/head'
 import { Lane } from '../../src/arrangement/lane'
-import { HeadFocus, type Holder, LanePointer, type Place, SheetEvent, SheetScroll } from '../../src/arrangement/sheet'
+import {
+  HeadFocus,
+  type Holder,
+  type InSight,
+  LaneEvent,
+  LaneInput,
+  type Place,
+  type Seek,
+  SheetEvent,
+  SheetScroll
+} from '../../src/arrangement/sheet'
+import { lengthText } from '../../src/components/beats'
 import { Panel } from '../../src/panel/panel'
 import { DomainOps } from '../../src/services/domain-ops'
 import { EngineState } from '../../src/services/engine-host'
@@ -394,6 +411,88 @@ describe('the Arrangement', () => {
   )
 
   it.live(
+    'the lanes, a list of clips named by track, start and length, grouped by track and counted on it, are a stop of Tab with a clip; the arrows go from clip to clip, the one chosen the one the list is on; Enter shows its notes',
+    () =>
+      Effect.gen(function* () {
+        const core = yield* sessionCore((doc, by) => {
+          const [bass, , lead] = [addTrack(doc, by), addTrack(doc, by), addTrack(doc, by)].map(Option.getOrThrow)
+          renameTrack(doc, by, bass, 'Bass')
+          renameTrack(doc, by, lead, 'Lead')
+          addClip(doc, by, { track: bass, tick: Tick(2 * barTicks) })
+          addClip(doc, by, { track: bass, tick: Tick(0) })
+          const long = Option.getOrThrow(addClip(doc, by, { track: lead, tick: Tick(barTicks + ticksPerQuarter) }))
+          resizeClip(doc, by, long, 2 * barTicks)
+        })
+        const { lanes, lanesOf } = yield* drawn(core)
+        const panel = yield* panelOf(core)
+        const press = (key: string, init: KeyboardEventInit = {}) =>
+          lanesOf()?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
+        /** Each clip as a screen reader has it: its name, whether it is selected, where it stands on its track. */
+        const options = () =>
+          Array.from(lanesOf()?.querySelectorAll('[role="option"]') ?? [], (clip) => [
+            clip.getAttribute('aria-label'),
+            clip.getAttribute('aria-selected'),
+            `${clip.getAttribute('aria-posinset')} of ${clip.getAttribute('aria-setsize')}`
+          ])
+        /** The lanes' groups, by their name. */
+        const groups = () =>
+          Array.from(lanesOf()?.querySelectorAll('[role="group"]') ?? [], (group) => group.getAttribute('aria-label'))
+        /** The clip the list is on, by its name, and whether it is the one selected. */
+        const on = () => {
+          const selected = lanesOf()?.querySelector('[aria-selected="true"]')
+          return [
+            selected?.getAttribute('aria-label'),
+            selected?.id === lanesOf()?.getAttribute('aria-activedescendant')
+          ]
+        }
+        yield* until(() => lanes().length === 3)
+        expect([
+          ['role', 'aria-label', 'tabindex', 'aria-hidden', 'aria-activedescendant'].map((name) =>
+            lanesOf()?.getAttribute(name)
+          ),
+          groups(),
+          options()
+        ]).toEqual([
+          ['listbox', 'Clips', '0', null, null],
+          ['Bass', 'Synth 2', 'Lead'],
+          [
+            ['Bass, 01.01.00, 1 bar', 'false', '1 of 2'],
+            ['Bass, 03.01.00, 1 bar', 'false', '2 of 2'],
+            ['Lead, 02.02.00, 2 bars', 'false', '1 of 1']
+          ]
+        ])
+        // None chosen: the first from the top left of the place, at the start.
+        expect(press('ArrowLeft')).toBe(false)
+        yield* until(() => on()[0] === 'Bass, 01.01.00, 1 bar')
+        expect(on()).toEqual(['Bass, 01.01.00, 1 bar', true])
+        press('ArrowRight')
+        yield* until(() => on()[0] === 'Bass, 03.01.00, 1 bar')
+        // Past the track with none.
+        press('ArrowDown')
+        yield* until(() => on()[0] === 'Lead, 02.02.00, 2 bars')
+        // None below: it stays; with Shift, the key is the page's.
+        press('ArrowDown')
+        expect(press('ArrowUp', { shiftKey: true })).toBe(true)
+        // Up, to the one starting nearest.
+        press('ArrowUp')
+        yield* until(() => on()[0] === 'Bass, 03.01.00, 1 bar')
+        expect(options().map(([, selected]) => selected)).toEqual(['false', 'true', 'false'])
+        press('Enter')
+        yield* until(() => panel().name === 'Bass')
+        expect(panel()).toEqual({ name: 'Bass', line: 'Bass|Notes · 03.01.00' })
+        const ops = Context.get(core, DomainOps)
+        ops.eraseClips(
+          Context.get(core, AtomRegistry.AtomRegistry)
+            .get(Context.get(core, ProjectSession).project.arrangementClips)
+            .map(({ id }) => id)
+        )
+        // No clip: out of the way of Tab, on none.
+        yield* until(() => lanesOf()?.getAttribute('tabindex') === '-1')
+        expect(lanesOf()?.getAttribute('aria-activedescendant')).toBeNull()
+      }).pipe(Effect.scoped)
+  )
+
+  it.live(
     'a press on a clip chooses it, framed, and on an empty place none; Delete or Backspace erases the chosen clip, a step of undo, which brings it back chosen',
     () =>
       Effect.gen(function* () {
@@ -491,6 +590,43 @@ describe('the Arrangement', () => {
         letGo()
         yield* until(() => told() === undefined)
         expect([ats(), registry.get(ops.canRedo)]).toEqual([[['0'], []], true])
+      }).pipe(Effect.scoped)
+  )
+
+  it.live(
+    'a clip held stands among the clips of the track it is over by when it starts, as if let go there: to a screen reader too, its place and their number on the track',
+    () =>
+      Effect.gen(function* () {
+        const core = yield* sessionCore((doc, by) => {
+          const [bass, keys] = [addTrack(doc, by), addTrack(doc, by)].map(Option.getOrThrow)
+          renameTrack(doc, by, bass, 'Bass')
+          renameTrack(doc, by, keys, 'Keys')
+          addClip(doc, by, { track: bass, tick: Tick(0) })
+          addClip(doc, by, { track: bass, tick: Tick(4 * barTicks) })
+          addClip(doc, by, { track: keys, tick: Tick(2 * barTicks) })
+        })
+        const { lanes, pressClip, drag, letGo, lanesOf } = yield* drawn(core)
+        const told = () => lanesOf()?.getAttribute('data-hint') ?? undefined
+        /** Each clip as a screen reader has it, in the order it does: its name, where it stands on its track. */
+        const options = () =>
+          Array.from(lanesOf()?.querySelectorAll('[role="option"]') ?? [], (clip) => [
+            clip.getAttribute('aria-label'),
+            `${clip.getAttribute('aria-posinset')} of ${clip.getAttribute('aria-setsize')}`
+          ])
+        const between = [
+          ['Bass, 01.01.00, 1 bar', '1 of 3'],
+          ['Bass, 03.01.00, 1 bar', '2 of 3'],
+          ['Bass, 05.01.00, 1 bar', '3 of 3']
+        ]
+        yield* until(() => lanes().length === 2)
+        // Half a bar into the clip on Keys, rows and bars 64 pixels; up a row onto Bass.
+        pressClip(1, '2', 2.5 * 64, 96)
+        drag(2.5 * 64, 32)
+        yield* until(() => told() === 'To 03.01.00 on Bass')
+        expect(options()).toEqual(between)
+        letGo()
+        yield* until(() => told() === undefined)
+        expect(options()).toEqual(between)
       }).pipe(Effect.scoped)
   )
 
@@ -729,31 +865,58 @@ interface Drawing {
   /** Where the arrangement ends, in bars. */
   readonly end?: number
   readonly reach?: number
+  readonly chosen?: Option.Option<typeof ChosenClip.Type>
+  /** Whether the arrangement has a clip. */
+  readonly anyClips?: boolean
 }
 
 /**
  * What the sheet draws of six tracks, the third and the fourth in sight, and of the bars from 16 up to 48: its heads and
- * lanes, by their key and props; how long it is, in bars, and the bars its ruler numbers. The sheet opened at `place`,
- * the arrangement ending at `end`, its sight reaching `reach`; the focus in the head `focused`.
+ * lanes, by their key and props; how long it is, in bars, and the bars its ruler numbers; what the lanes are to a screen
+ * reader and to Tab. The sheet opened at `place`, the arrangement ending at `end`, its sight reaching `reach`; the focus
+ * in the head `focused`; the clip `chosen`, the arrangement with a clip or not.
  */
-const sheetDrawn = ({ place = { down: 1.5, across: 20 }, focused = Option.none(), end = 1, reach = 0 }: Drawing = {}) =>
+const sheetDrawn = ({
+  place = { down: 1.5, across: 20 },
+  focused = Option.none(),
+  end = 1,
+  reach = 0,
+  chosen = Option.none(),
+  anyClips = false
+}: Drawing = {}) =>
   Effect.map(HtmlScene.make(ArrangementNoDeps, {}), (s) => {
     s.shared(TrackIdsShared, ids(6))
       .shared(ScrolledToShared, place)
       .shared(EndShared, end)
-      .shared(ChosenClipShared, Option.none())
+      .shared(ChosenClipShared, chosen)
       .shared(HeldShared, Option.none())
-      .given({ sight: { rows: { from: 2, to: Option.some(4) }, bars: drawnBars, reach }, focused })
-      .expectMount(SheetScroll({ place }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event }))))
+      .shared(HasClipsShared, anyClips)
+      .given({
+        sight: { rows: { from: 2, to: Option.some(4) }, bars: drawnBars, reach },
+        focused,
+        sought: Option.none(),
+        steps: 0
+      })
+      .expectMount(
+        SheetScroll({ place, seek: Option.none() }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event })))
+      )
       .expectMount(HeadFocus().pipe(Mount.map((focused) => ArrangementMessage.Focused({ focused }))))
-      .expectMount(LanePointer().pipe(Mount.map((event) => ArrangementMessage.Pointed({ event }))))
+      .expectMount(LaneInput().pipe(Mount.map((event) => ArrangementMessage.Pointed({ event }))))
       .expectMount(DrawPlayhead())
     const drawn = (component: typeof Head | typeof Lane) =>
       Scene.children(s.view, component).map(({ key, props }) => ({ key, props }))
     const style = Locator.get(s.root, Locator.className('arrangement')).attrs?.style ?? ''
+    const lanes = Locator.get(s.root, Locator.className('lanes')).attrs
     return {
       heads: drawn(Head),
       lanes: drawn(Lane),
+      listed: [
+        lanes?.role,
+        lanes?.['aria-label'],
+        lanes?.tabindex,
+        lanes?.['aria-activedescendant'],
+        lanes?.['data-keys-hint'] !== undefined
+      ],
       length: Number(/--bars:([^;]+)/.exec(style)?.[1]),
       ruled: Locator.all(s.root, Locator.className('ruler__bar')).map(Locator.textOf)
     }
@@ -792,11 +955,16 @@ describe('the sheet', () => {
         s.shared(TrackIdsShared, ids(1))
           .shared(ScrolledToShared, place)
           .shared(EndShared, 1)
-          .shared(ChosenClipShared, Option.some(clip))
+          .shared(ChosenClipShared, Option.some({ clip, track: Id('track-0'), tick: 0, length: barTicks }))
           .shared(HeldShared, Option.none())
-          .expectMount(SheetScroll({ place }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event }))))
+          .shared(HasClipsShared, true)
+          .expectMount(
+            SheetScroll({ place, seek: Option.none() }).pipe(
+              Mount.map((event) => ArrangementMessage.Scrolled({ event }))
+            )
+          )
           .expectMount(HeadFocus().pipe(Mount.map((focused) => ArrangementMessage.Focused({ focused }))))
-          .expectMount(LanePointer().pipe(Mount.map((event) => ArrangementMessage.Pointed({ event }))))
+          .expectMount(LaneInput().pipe(Mount.map((event) => ArrangementMessage.Pointed({ event }))))
           .expectMount(DrawPlayhead())
         ;['Delete', 'Backspace'].forEach((key) => {
           s.fireDocument('keydown', { key })
@@ -867,6 +1035,103 @@ describe('the sheet', () => {
           ].map((rows) => rows.map(drawnRow(6)))
         )
       })
+  )
+
+  it.effect(
+    'the lanes are a list of clips to a screen reader, on the chosen one, its lane drawn out of sight too; a stop of Tab with any clip',
+    () =>
+      Effect.gen(function* () {
+        const chosen = { clip: Id('clip'), track: Id('track-5'), tick: 0, length: barTicks }
+        const drawn = yield* Effect.forEach(
+          [{}, { anyClips: true }, { chosen: Option.some(chosen), anyClips: true }],
+          sheetDrawn
+        )
+        // With no clip, no keys to tell of.
+        expect(drawn.map(({ listed }) => listed)).toEqual([
+          ['listbox', 'Clips', '-1', undefined, false],
+          ['listbox', 'Clips', '0', undefined, true],
+          ['listbox', 'Clips', '0', 'clip-clip', true]
+        ])
+        expect(drawn.map(({ lanes }) => lanes.map(({ key }) => key))).toEqual([
+          ['track-2', 'track-3'],
+          ['track-2', 'track-3'],
+          ['track-2', 'track-3', 'track-5']
+        ])
+      })
+  )
+
+  it.effect(
+    "an arrow, or the focus by the keys, steps the choice from what is in sight, or the place before the sheet is laid out; the sheet seeks the clip the step chose, once it is the one chosen, at each step; a press of the pointer stops that; Enter shows the chosen clip's notes",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ArrangementNoDeps, {})
+        const place = { down: 1.5, across: 20 }
+        const inSight = { top: 1.5, bottom: 4, left: 20, right: 28 }
+        const scroll = (seek: Option.Option<Seek>) =>
+          SheetScroll({ place, seek }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event })))
+        // On the sixth track, a beat into the third bar, a bar long; and one after it.
+        const chosen = {
+          clip: Id('clip'),
+          track: Id('track-5'),
+          tick: 2 * barTicks + ticksPerQuarter,
+          length: barTicks
+        }
+        const next = { ...chosen, clip: Id('next'), tick: 4 * barTicks }
+        const stepped = (step: 'here' | 'right' | 'up', seen: Option.Option<InSight>, to: Option.Option<Id>) => {
+          s.mounted(LaneInput, LaneEvent.Stepped({ step, seen }))
+            .expectExact(
+              StepClip.make({
+                step,
+                seen: Option.getOrElse(seen, () => ({ top: 1.5, bottom: 1.5, left: 20, right: 20 }))
+              })
+            )
+            .resolve(StepClip, ArrangementMessage.Sought({ clip: to }))
+        }
+        const seek = ({ clip, tick }: typeof chosen, step: number) =>
+          Option.some({ clip, row: 5, from: tick / barTicks, to: tick / barTicks + 1, step })
+        s.shared(TrackIdsShared, ids(6))
+          .shared(ScrolledToShared, place)
+          .shared(EndShared, 4)
+          .shared(ChosenClipShared, Option.none())
+          .shared(HeldShared, Option.none())
+          .shared(HasClipsShared, true)
+          .expectMount(scroll(Option.none()))
+          .expectMount(HeadFocus().pipe(Mount.map((focused) => ArrangementMessage.Focused({ focused }))))
+          .expectMount(LaneInput().pipe(Mount.map((event) => ArrangementMessage.Pointed({ event }))))
+          .expectMount(DrawPlayhead())
+          // None chosen: no notes.
+          .mounted(LaneInput, LaneEvent.Opened())
+          .expectNone()
+        // None to choose: none sought.
+        stepped('here', Option.none(), Option.none())
+        s.expectMount(scroll(Option.none()))
+        stepped('here', Option.none(), Option.some(chosen.clip))
+        s.expectMount(scroll(Option.none()))
+          .shared(ChosenClipShared, Option.some(chosen))
+          .expectMount(scroll(seek(chosen, 2)))
+        // At the end of its track: the same clip, sought again.
+        stepped('right', Option.some(inSight), Option.some(chosen.clip))
+        s.expectMount(scroll(seek(chosen, 3)))
+        // The next clip told before it is the one chosen: the one before not sought meanwhile.
+        stepped('right', Option.some(inSight), Option.some(next.clip))
+        s.expectMount(scroll(Option.none()))
+          .shared(ChosenClipShared, Option.some(next))
+          .expectMount(scroll(seek(next, 4)))
+          .mounted(LaneInput, LaneEvent.Opened())
+          .expectExact(OpenClip.make({ clip: next.clip }))
+          .resolve(OpenClip, Component.noop)
+          .mounted(LaneInput, LaneEvent.Pressed())
+          .expectExact(ChooseClip.make({ clip: Option.none() }))
+          .resolve(ChooseClip, Component.noop)
+          .expectMount(scroll(Option.none()))
+        stepped('up', Option.some(inSight), Option.some(next.clip))
+        const grab = HoldStep.Grab({ clip: next.clip, by: 'whole', at: { row: 5.5, bar: 4.5 } })
+        s.expectMount(scroll(seek(next, 5)))
+          .mounted(LaneInput, LaneEvent.Grabbed({ clip: next.clip, by: 'whole', at: { row: 5.5, bar: 4.5 } }))
+          .expectExact(HoldClip.make({ step: grab }))
+          .resolve(HoldClip, Component.noop)
+          .expectMount(scroll(Option.none()))
+      }).pipe(Effect.scoped)
   )
 })
 

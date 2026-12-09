@@ -56,6 +56,20 @@ describe('the hint line', () => {
     ]).toEqual(['Stop', 'The strip'])
   })
 
+  test('tells the focus what the keys do, where an element tells that apart: not the pointer, which hears the rest', () => {
+    const { tempo, value, stop } = page()
+    tempo.setAttribute('data-keys-hint', 'Tempo: arrows turn it')
+    stop.focus()
+    // Inside the tempo, the nearest element with either.
+    value.setAttribute('tabindex', '-1')
+    value.focus()
+    expect([told(focusing(value)), told(pointing(value)), told(pointing(stop), focusing(stop))]).toEqual([
+      'Tempo: arrows turn it',
+      'Tempo',
+      'Stop'
+    ])
+  })
+
   test('tells of no focus the page does not show', () => {
     const { stop, past } = page()
     expect(told(pointing(past), focusing(stop))).toBe(undefined)

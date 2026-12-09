@@ -33,13 +33,20 @@ export const focusing =
   (target: EventTarget | null) =>
   (hand: Hand): Hand => ({ ...hand, focused: elementOf(target), lead: 'focus' })
 
-const hintAt = (element: Option.Option<Element>) =>
+/** What the pointer reads; the focus reads first what the keys do there, where an element tells that apart. */
+const hintsFor: Record<Lead, ReadonlyArray<string>> = {
+  pointer: ['data-hint'],
+  focus: ['data-keys-hint', 'data-hint']
+}
+
+/** The hint of the element nearest to `element` with one of `kinds`, of the first of them it has. */
+const hintAt = (element: Option.Option<Element>, kinds: ReadonlyArray<string>) =>
   Option.flatMap(
     Option.flatMap(
       Option.filter(element, ({ isConnected }) => isConnected),
-      (there) => Option.fromNullishOr(there.closest('[data-hint]'))
+      (there) => Option.fromNullishOr(there.closest(kinds.map((kind) => `[${kind}]`).join(', ')))
     ),
-    (hinted) => Option.fromNullishOr(hinted.getAttribute('data-hint'))
+    (hinted) => Option.firstSomeOf(kinds.map((kind) => Option.fromNullishOr(hinted.getAttribute(kind))))
   )
 
 const other: Record<Lead, Lead> = { pointer: 'focus', focus: 'pointer' }
@@ -47,11 +54,15 @@ const other: Record<Lead, Lead> = { pointer: 'focus', focus: 'pointer' }
 /**
  * What the line tells of: the hint nearest to what was used last, or else to the other; as the page has it now. A focus
  * counts only while the page shows it, as from the keyboard: one from a click would stay on a button the pointer left.
+ * It tells what the keys do there, where that is told apart.
  */
 export const hintOf = ({ pointed, focused, lead }: Hand) => {
   const told: Record<Lead, Option.Option<string>> = {
-    pointer: hintAt(pointed),
-    focus: hintAt(Option.filter(focused, (there) => there.matches(':focus-visible')))
+    pointer: hintAt(pointed, hintsFor.pointer),
+    focus: hintAt(
+      Option.filter(focused, (there) => there.matches(':focus-visible')),
+      hintsFor.focus
+    )
   }
   return Option.orElse(told[lead], () => told[other[lead]])
 }
@@ -82,7 +93,7 @@ export const HintInput = Mount.makeStream('HintInput', {}, (page: HTMLElement) =
       Effect.acquireRelease(
         Effect.sync(() => {
           const observer = new MutationObserver(() => offer(Function.identity))
-          observer.observe(page, { subtree: true, childList: true, attributeFilter: ['data-hint'] })
+          observer.observe(page, { subtree: true, childList: true, attributeFilter: hintsFor.focus.slice() })
           return observer
         }),
         (observer) => Effect.sync(() => observer.disconnect())

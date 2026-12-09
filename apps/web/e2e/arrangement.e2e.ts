@@ -406,3 +406,85 @@ test('a double click on a clip shows its notes in the panel, unfolded, its line 
   await page.keyboard.press('ControlOrMeta+z')
   await expect(panelLine).toHaveText('Synth|Notes · 03.01.00')
 })
+
+test('Tab reaches the clips, the sheet going to the chosen one; the arrows go from clip to clip, ringed and named, the sheet following; Enter shows the notes; after a click the arrows go on from it', async ({
+  page
+}) => {
+  await page.goto('/')
+  await newProject(page)
+  const add = page.getByRole('button', { name: 'Add a track', exact: true })
+  await add.click()
+  await add.click()
+  await expect(heads(page)).toHaveCount(2)
+  const lanes = page.locator('.lanes > .lane')
+  const chosen = page.getByRole('listbox', { name: 'Clips' }).getByRole('option', { selected: true })
+  const ring = () => page.locator('.clip[data-chosen] .clip__box').evaluate((box) => getComputedStyle(box).outlineStyle)
+  const bar = await barWidth(page)
+  /** Where on the lane of `row` it is so many bars on, as it is scrolled now. */
+  const at = async (row: number, bars: number) => {
+    const box = await lanes.nth(row).boundingBox()
+    return [(box?.x ?? 0) + bars * bar, (box?.y ?? 0) + (box?.height ?? 0) / 2] as const
+  }
+  /** Whether the chosen clip is seen whole: right of the heads, left of the window's edge. */
+  const chosenSeen = () =>
+    page.evaluate(() => {
+      const box = document.querySelector('.clip[data-chosen] .clip__box')?.getBoundingClientRect()
+      const heads = document.querySelector('.heads')?.getBoundingClientRect()
+      const scroller = document.querySelector('.arrangement__scroller')?.getBoundingClientRect()
+      return box !== undefined && box.left >= (heads?.right ?? 0) && box.right <= (scroller?.right ?? 0)
+    })
+
+  const clips = page.locator('.clip')
+  // A clip at the start of the first track, one a bar on the second.
+  await page.mouse.dblclick(...(await at(0, 0.5)))
+  await page.mouse.dblclick(...(await at(1, 1.5)))
+  await expect(clips).toHaveCount(2)
+  // Two at the window's edge on the first, the sheet scrolled to its end between them: the last, chosen, far across.
+  const edge = async (count: number) => {
+    const [, y] = await at(0, 0)
+    await page.mouse.dblclick((page.viewportSize()?.width ?? 0) - 20, y)
+    await expect(clips).toHaveCount(count)
+  }
+  await edge(3)
+  await page.mouse.wheel(100_000, 0)
+  await expect.poll(() => scrolledToEnd(page)).toBe(true)
+  await edge(4)
+  await expect(page.locator('.clip[data-chosen]')).toHaveCount(1)
+  const far = await chosen.getAttribute('aria-label')
+  await page.mouse.wheel(-100_000, 0)
+  await expect.poll(() => leftBar(page)).toBe('01.01.00')
+
+  // From + Track, Tab: onto the chosen clip, out of sight until then. The pointer rests on the sheet: what scrolls
+  // under it doesn't take the line from the keys.
+  await add.focus()
+  await page.keyboard.press('Tab')
+  await expect(page.locator('.lanes')).toBeFocused()
+  await expect.poll(chosenSeen).toBe(true)
+  await expect(chosen).toHaveAccessibleName(far ?? '')
+  expect(await ring()).toBe('solid')
+  await expect(page.getByRole('contentinfo')).toHaveText(
+    'Clips: arrows go from clip to clip, Enter shows its notes in the panel, Delete erases it'
+  )
+  // Back along the track to the first, the sheet following; down onto the second track.
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowLeft')
+  await expect(chosen).toHaveAccessibleName('Synth, 01.01.00, 1 bar')
+  await expect.poll(() => leftBar(page)).toBe('01.01.00')
+  await expect(page.getByRole('contentinfo')).toHaveText(/^Clips: arrows/)
+  await page.keyboard.press('ArrowDown')
+  await expect(chosen).toHaveAccessibleName('Synth 2, 02.01.00, 1 bar')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.panel__line')).toHaveText('Synth 2|Notes · 02.01.00')
+
+  // From a click on a track's name, a click on a clip chooses it, the focus on the sheet with no ring; an arrow goes on
+  // from it, ringed.
+  await trackName(page, 1).click()
+  await page.mouse.click(...(await at(0, 0.5)))
+  await expect(chosen).toHaveAccessibleName('Synth, 01.01.00, 1 bar')
+  await expect(page.locator('.lanes')).toBeFocused()
+  expect(await ring()).toBe('none')
+  await page.keyboard.press('ArrowRight')
+  await expect(chosen).not.toHaveAccessibleName('Synth, 01.01.00, 1 bar')
+  expect(await ring()).toBe('solid')
+  await expect.poll(chosenSeen).toBe(true)
+})
