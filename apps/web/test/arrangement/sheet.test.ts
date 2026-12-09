@@ -9,10 +9,13 @@ import {
   type Holder,
   headFocusIn,
   LaneEvent,
-  lanePointerIn,
+  laneInputIn,
   meets,
+  nearest,
   reachOf,
   rowsInSight,
+  type Seek,
+  seeksIn,
   within
 } from '../../src/arrangement/sheet'
 import { until } from '../frames'
@@ -137,6 +140,23 @@ describe('headFocusIn', () => {
   )
 })
 
+describe('nearest', () => {
+  it('scrolls as little as it can for what is from its start up to its end to be in sight; to its start if it is longer', () => {
+    expect(
+      [
+        // In sight: where it is.
+        [100, 300, 150, 200],
+        // Before: to its start; past: to its end.
+        [100, 300, 40, 90],
+        [100, 300, 380, 450],
+        // Longer than the sight, past it or over it: to its start.
+        [100, 300, 200, 700],
+        [100, 300, 0, 900]
+      ].map(([at, size, from, to]) => nearest(at, size, from, to))
+    ).toEqual([100, 40, 150, 200, 0])
+  })
+})
+
 describe('barAt', () => {
   it('the bar under the pointer, from 0; none left of the lane, or on a lane not laid out', () => {
     expect([100, 149, 150, 275].map((x) => barAt(x, 100, 50))).toEqual([0, 0, 1, 3].map(Option.some))
@@ -164,7 +184,7 @@ const lanesTelling = (laidOut = true) =>
     const rect = vi.spyOn(lanes, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 20, 800, 640))
     const told = yield* Queue.unbounded<LaneEvent>()
     yield* Effect.forkScoped(
-      Stream.runForEach(lanePointerIn(lanes), (event) => Queue.offer(told, event)),
+      Stream.runForEach(laneInputIn(lanes), (event) => Queue.offer(told, event)),
       { startImmediately: true }
     )
     const pointer = (type: string, on: Element, x: number, y: number, init: PointerEventInit = {}) =>
@@ -188,7 +208,7 @@ const lanesTelling = (laidOut = true) =>
     }
   })
 
-describe('lanePointerIn', () => {
+describe('laneInputIn', () => {
   it.live(
     'a press on a clip grabs it, telling where on the sheet in rows and bars; a move or a scroll drags it, until let go; while it is held, other presses do nothing',
     () =>
@@ -288,6 +308,153 @@ describe('lanePointerIn', () => {
           LaneEvent.LetGo(),
           LaneEvent.Pressed()
         ])
+      }).pipe(Effect.scoped)
+  )
+
+  it.live(
+    'an arrow steps the choice that way and Enter asks for the notes, kept from the page; not with Shift, Alt, Ctrl or Cmd or another key; with a clip held, kept from the page, telling nothing',
+    () =>
+      Effect.gen(function* () {
+        const { scroller, lanes, name, pointer, tellings } = yield* lanesTelling()
+        // The sheet scrolled two rows down and two bars across: five rows and eight bars in sight, under the ruler and
+        // right of the heads.
+        laidOut(scroller, { top: 128, left: 100 })
+        const seen = Option.some({ top: 2, bottom: 7, left: 2, right: 10 })
+        const key = (key: string, init: KeyboardEventInit = {}) =>
+          lanes.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
+        const kept = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter'].map((pressed) => key(pressed))
+        const passed = [
+          key('ArrowLeft', { shiftKey: true }),
+          key('ArrowRight', { altKey: true }),
+          key('ArrowUp', { ctrlKey: true }),
+          key('Enter', { metaKey: true }),
+          key('a')
+        ]
+        pointer('pointerdown', name, 125, 52)
+        const held = key('ArrowDown')
+        lanes.releasePointerCapture(1)
+        lanes.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 1 }))
+        key('ArrowUp')
+        expect([kept, passed, held]).toEqual([
+          Array.from({ length: 5 }, () => false),
+          Array.from({ length: 5 }, () => true),
+          // Held, kept from the page too: its scroll would move the clip.
+          false
+        ])
+        expect(yield* tellings(8)).toEqual([
+          ...(['left', 'right', 'up', 'down'] as const).map((step) => LaneEvent.Stepped({ step, seen })),
+          LaneEvent.Opened(),
+          LaneEvent.Grabbed({ clip: Id('c'), by: 'whole', at: { row: 0.5, bar: 0.5 } }),
+          LaneEvent.LetGo(),
+          LaneEvent.Stepped({ step: 'up', seen })
+        ])
+      }).pipe(Effect.scoped)
+  )
+
+  it.live(
+    'the focus come by the keys from another element steps the choice to where it is; come by a press, or given back by the window, it does nothing',
+    () =>
+      Effect.gen(function* () {
+        const { lanes, tellings } = yield* lanesTelling()
+        lanes.tabIndex = 0
+        const visible = vi.spyOn(lanes, 'matches')
+        const before = document.createElement('button')
+        const focus = (byKeys: boolean, from: Element | null) => {
+          visible.mockImplementation((selector) => byKeys && selector === ':focus-visible')
+          lanes.dispatchEvent(new FocusEvent('focus', { relatedTarget: from }))
+        }
+        focus(false, before)
+        focus(true, null)
+        focus(true, before)
+        // Not laid out: what is in sight isn't known.
+        expect(yield* tellings(1)).toEqual([LaneEvent.Stepped({ step: 'here', seen: Option.none() })])
+      }).pipe(Effect.scoped)
+  )
+})
+
+/** `scroller` laid out: 64 pixels a row, 50 a bar, a ruler 32 high, heads 200 wide, 352 by 600; scrolled `top`, `left`. */
+const laidOut = (scroller: HTMLElement, { top, left }: { readonly top: number; readonly left: number }) => {
+  scroller.className = 'arrangement__scroller'
+  scroller.setAttribute('style', '--row-h: 64px; --bar-w: 50px; --ruler-h: 32px; --heads-w: 200px')
+  Object.defineProperties(scroller, {
+    clientHeight: { value: 352, configurable: true },
+    clientWidth: { value: 600, configurable: true }
+  })
+  scroller.scrollTop = top
+  scroller.scrollLeft = left
+}
+
+describe('seeksIn', () => {
+  /**
+   * `seeksIn` on a sheet not laid out from here on, its scrolls caught, told the seeks and what is in sight one at a
+   * time: the sights shared as the sheet shares them, the latest first to each who asks, counted.
+   */
+  const seeking = Effect.gen(function* () {
+    const scroller = document.createElement('div')
+    document.body.append(scroller)
+    yield* Effect.addFinalizer(() => Effect.sync(() => scroller.remove()))
+    const scrolled = vi.spyOn(scroller, 'scrollTo').mockImplementation(() => undefined)
+    const seeks = yield* Queue.unbounded<Option.Option<Seek>>()
+    const sights = yield* Queue.unbounded<string>()
+    const asked = vi.fn()
+    const shared = yield* Stream.share(Stream.fromQueue(sights), { capacity: 'unbounded', replay: 1 })
+    // Read all along, as the sheet reads them for what it tells.
+    yield* Effect.forkScoped(Stream.runDrain(shared))
+    yield* Effect.forkScoped(
+      Stream.runDrain(seeksIn(scroller, Stream.fromQueue(seeks), Stream.onStart(shared, Effect.sync(asked))))
+    )
+    return {
+      scroller,
+      scrolled,
+      asked,
+      seek: (seek: Option.Option<Seek>) => Queue.offerUnsafe(seeks, seek),
+      sight: (sight: string) => Queue.offerUnsafe(sights, sight)
+    }
+  })
+  const seek = (clip: string, row: number, from: number, to: number, step: number): Option.Option<Seek> =>
+    Option.some({ clip: Id(clip), row, from, to, step })
+
+  it.live(
+    'scrolls the sheet as little as it can for each clip sought to be in sight, once a step: none between, as the clip goes and comes back, is not a step',
+    () =>
+      Effect.gen(function* () {
+        const { scroller, scrolled, seek: ask, sight } = yield* seeking
+        laidOut(scroller, { top: 128, left: 100 })
+        sight('in sight')
+        ask(Option.none())
+        // Below: its bottom at the sheet's.
+        ask(seek('a', 8, 3, 4, 1))
+        yield* until(() => scrolled.mock.calls.length === 1)
+        ask(Option.none())
+        ask(seek('a', 8, 3, 4, 1))
+        // Before, above: to its start and top.
+        ask(seek('b', 0, 0.5, 1.5, 2))
+        yield* until(() => scrolled.mock.calls.length === 2)
+        ask(seek('b', 0, 0.5, 1.5, 3))
+        yield* until(() => scrolled.mock.calls.length === 3)
+        expect(scrolled.mock.calls).toEqual([
+          [{ top: 9 * 64 - 320, left: 100 }],
+          [{ top: 0, left: 25 }],
+          [{ top: 0, left: 25 }]
+        ])
+      }).pipe(Effect.scoped)
+  )
+
+  it.live(
+    'a sheet not laid out scrolls once it tells what of it is in sight laid out: to the clip sought last, not to one before it',
+    () =>
+      Effect.gen(function* () {
+        const { scroller, scrolled, asked, seek: ask, sight } = yield* seeking
+        sight('hidden')
+        ask(seek('a', 8, 3, 4, 1))
+        yield* until(() => asked.mock.calls.length === 1)
+        ask(seek('b', 0, 0.5, 1.5, 2))
+        yield* until(() => asked.mock.calls.length === 2)
+        expect(scrolled).not.toHaveBeenCalled()
+        laidOut(scroller, { top: 128, left: 100 })
+        sight('laid out')
+        yield* until(() => scrolled.mock.calls.length === 1)
+        expect(scrolled.mock.calls).toEqual([[{ top: 0, left: 25 }]])
       }).pipe(Effect.scoped)
   )
 })

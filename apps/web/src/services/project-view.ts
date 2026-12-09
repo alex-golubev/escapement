@@ -9,6 +9,7 @@ import {
 } from '@escapement/model'
 import { Context, Effect, Equal, FiberSet, Layer, Number, Option, Schema } from 'effect'
 import { Atom, AtomRegistry } from 'effect/reactivity'
+import { type ClipStep, type Seen, steppedClip } from './clip-steps'
 import { ProjectSession } from './session'
 import { type Centre, firstView, type PanelHeight, type Scroll, Shown, type View, ViewStore } from './view-store'
 
@@ -29,6 +30,11 @@ export interface ProjectView {
    */
   readonly chosenClip: Atom.Atom<Option.Option<Id>>
   readonly chooseClip: (clip: Option.Option<Id>) => void
+  /**
+   * The clip a key chooses, a `step` from the one chosen, as `steppedClip` finds it from what is `seen`; the choice
+   * stays where there is none that way. The clip chosen then, if one is.
+   */
+  readonly stepClip: (step: ClipStep, seen: Seen) => Option.Option<Id>
   /**
    * The clip a pointer holds on the sheet, where it goes and how long it is once let go: as the pointer asks, over the
    * clip as the document has it now. This page's alone, as the choice is, and not in the document until then. None once
@@ -180,6 +186,18 @@ export const projectViewOf = Effect.fnUntraced(function* (store: ViewStore, proj
     clip,
     chosenClip,
     chooseClip: (id) => registry.set(clipChosen, id),
+    stepClip: (step, seen) => {
+      Option.map(
+        steppedClip(
+          { tracks: registry.get(project.trackIds), clipsOf: (track) => registry.get(project.trackClips(track)) },
+          Option.flatMap(registry.get(chosenClip), (id) => registry.get(project.arrangementClip(id))),
+          step,
+          seen
+        ),
+        ({ id }) => registry.set(clipChosen, Option.some(id))
+      )
+      return registry.get(chosenClip)
+    },
     heldClip,
     holdClip: (held) => registry.set(clipHeld, held),
     turnTo: (centre) => registry.update(state, (view) => ({ ...view, centre })),

@@ -1,27 +1,29 @@
-import { Tick, ticksPerQuarter } from '@escapement/engine-description'
+import { Tick } from '@escapement/engine-description'
 import { arrangementEnd, barBeats, barTicks, storedId } from '@escapement/model'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Html, HtmlSubscription } from 'effect/ui/html'
 import { Plus } from 'lucide'
-import { beatText } from '../components/beats'
+import { beatText, lengthText } from '../components/beats'
 import { setStyleVar } from '../components/frame-writes'
 import { frameMount, heardOf } from '../components/frames'
 import { Icon } from '../components/icons'
 import { logged } from '../components/logged'
 import { coreShared } from '../queries/core-shared'
 import { ClipHolds, SheetPoint } from '../services/clip-holds'
+import { ClipStep } from '../services/clip-steps'
 import { DomainOps } from '../services/domain-ops'
 import { HeldBy, ProjectView } from '../services/project-view'
 import { ProjectSession } from '../services/session'
 import { Head } from './head'
-import { Lane } from './lane'
+import { clipElementId, Lane } from './lane'
 import {
   byFocus,
   HeadFocus,
   Holder,
+  InSight,
   LaneEvent,
-  LanePointer,
+  LaneInput,
   LaneSpot,
   Place,
   SheetEvent,
@@ -36,21 +38,6 @@ export const roomBars = 16
 
 /** A bar's number on the ruler, from 0, written as where it starts: `01.01.00`. */
 export const barText = (bar: number) => beatText(bar * barTicks)
-
-/** So many of what, none at 0: `1 bar`, `2 beats`. */
-const counted = (count: number, what: string) =>
-  Option.liftPredicate(`${count} ${what}${count === 1 ? '' : 's'}`, () => count > 0)
-
-/**
- * How long a clip from `tick` is, `length` ticks, as bars and beats, `1 bar 2 beats`: the beats it reaches into,
- * from the one it starts in.
- */
-export const lengthText = (tick: number, length: number) => {
-  const beats = Math.ceil((tick + length) / ticksPerQuarter) - Math.floor(tick / ticksPerQuarter)
-  return [counted(Math.floor(beats / barBeats), 'bar'), counted(beats % barBeats, 'beat')]
-    .flatMap(Option.toArray)
-    .join(' ')
-}
 
 /** Where the arrangement is heard, in bars from its start, as the playhead's `--at`. */
 export const DrawPlayhead = frameMount('DrawPlayhead', (playhead) => ({ frame }) => {
@@ -69,9 +56,26 @@ export const EndShared = coreShared(
   (core, get) => arrangementEnd(get(core(ProjectSession).project.arrangementClips)) / barTicks
 )
 
+/** A clip chosen: which, on which track, from which tick and how long. */
+export const ChosenClip = Schema.Struct({ clip: storedId, track: storedId, tick: Schema.Int, length: Schema.Int })
+
 /** The clip chosen on this page, if one is. */
-export const ChosenClipShared = coreShared('ChosenClip', Schema.Option(storedId), (core, get) =>
-  get(core(ProjectView).chosenClip)
+export const ChosenClipShared = coreShared('ChosenClip', Schema.Option(ChosenClip), (core, get) =>
+  Option.flatMap(get(core(ProjectView).chosenClip), (clip) =>
+    Option.map(get(core(ProjectSession).project.arrangementClip(clip)), ({ track, tick, length }) => ({
+      clip,
+      track,
+      tick,
+      length
+    }))
+  )
+)
+
+/** Whether the arrangement has a clip: the keys reach the clips only then. */
+export const HasClipsShared = coreShared(
+  'HasClips',
+  Schema.Boolean,
+  (core, get) => get(core(ProjectSession).project.arrangementClips).length > 0
 )
 
 /** The clip held on the sheet: by what, and where it goes, onto which track by its name, from which tick, how long. */
@@ -220,54 +224,119 @@ export const ArrangementMessage = UiSchema.TaggedEnum({
   Pointed: { event: LaneEvent },
   PressedErase: {},
   Scrolled: { event: SheetEvent },
-  Focused: { focused: Schema.Option(Holder) }
+  Focused: { focused: Schema.Option(Holder) },
+  /** The clip a key chose, if one is chosen: the sheet scrolls to it. */
+  Sought: { clip: Schema.Option(storedId) }
 })
+
+/**
+ * The clip a key chooses, a step from the one chosen; with none chosen, the one in sight nearest its top left. It tells
+ * the clip chosen then.
+ */
+export class StepClip extends Command.Service<StepClip>()('arrangement/StepClip', {
+  args: { step: ClipStep, seen: InSight },
+  success: ArrangementMessage
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      ProjectView,
+      (view) =>
+        ({ step, seen }) =>
+          Effect.sync(() =>
+            view.stepClip(step, {
+              top: seen.top,
+              bottom: seen.bottom,
+              left: seen.left * barTicks,
+              right: seen.right * barTicks
+            })
+          ).pipe(
+            // Failed, logged: none sought.
+            Effect.catchCause((cause) => Effect.as(Effect.logError(cause), Option.none())),
+            Effect.map((clip) => ArrangementMessage.Sought({ clip }))
+          )
+    )
+  )
+}
+
+/** Where the sheet stands, of no size: what is in sight of a sheet not laid out. */
+const placed = ({ down, across }: Place): InSight => ({ top: down, bottom: down, left: across, right: across })
+
+/** What the hint line tells of the clips the keys are on. */
+const keysHint = 'Clips: arrows go from clip to clip, Enter shows its notes in the panel, Delete erases it'
 
 /**
  * The tracks' heads on the left, a row each, + Track under them; their lanes with their clips, the bars along the ruler
  * and down the lanes, and the playhead across them, drawn every frame. A double click on a lane adds a clip there,
  * chosen; a press on a clip chooses it, and dragged, it goes by beats onto the track under the pointer, or by its end,
  * its end goes by beats, the hint line telling where; a double click on one shows its notes in the panel; Delete or
- * Backspace erases the chosen one. The lanes scroll down under the ruler and across under the heads, as far as the view
- * keeps, to `roomBars` past the arrangement's end. Only the rows in sight are drawn, and three each way, and the head
- * with the focus wherever it is, and those by it; of their bars, only the pieces in sight, and one each way.
+ * Backspace erases the chosen one. The lanes are a list of clips to a screen reader, one stop of Tab, the chosen clip
+ * the one it is on: the arrows go from clip to clip, Enter shows the notes. The lanes scroll down under the ruler and
+ * across under the heads, as far as the view keeps, to `roomBars` past the arrangement's end, and to a clip a key
+ * chooses. Only the rows in sight are drawn, and three each way, and the head with the focus wherever it is, and those
+ * by it, and the lane of the chosen clip; of their bars, only the pieces in sight, and one each way.
  */
 export const ArrangementNoDeps = Html.component({
   name: 'Arrangement',
-  /** What of the sheet is in sight; the head with the focus. */
-  model: Schema.Struct({ sight: Sight, focused: Schema.Option(Holder) }),
+  /**
+   * What of the sheet is in sight; the head with the focus; the clip the keys chose last, until a press of the pointer,
+   * the sheet scrolling to it; and the steps they took, each scrolling anew.
+   */
+  model: Schema.Struct({
+    sight: Sight,
+    focused: Schema.Option(Holder),
+    sought: Schema.Option(storedId),
+    steps: Schema.Int
+  }),
   message: ArrangementMessage,
   reads: {
     tracks: TrackIdsShared,
     place: ScrolledToShared,
     end: EndShared,
     chosen: ChosenClipShared,
-    held: HeldShared
+    held: HeldShared,
+    anyClips: HasClipsShared
   }
 }).make({
-  init: () => ({ sight: unseen, focused: Option.none() }),
+  init: () => ({ sight: unseen, focused: Option.none(), sought: Option.none(), steps: 0 }),
   update: {
     ClickedAddTrack: ($) => $.run(AddTrack.make()),
     Pointed: ($, { event }) =>
       LaneEvent.match(event, {
-        Pressed: () => $.run(ChooseClip.make({ clip: Option.none() })),
-        Grabbed: ({ clip, by, at }) => $.run(HoldClip.make({ step: HoldStep.Grab({ clip, by, at }) })),
+        Pressed: () => $.evolve({ sought: Option.none() }).run(ChooseClip.make({ clip: Option.none() })),
+        Grabbed: ({ clip, by, at }) =>
+          $.evolve({ sought: Option.none() }).run(HoldClip.make({ step: HoldStep.Grab({ clip, by, at }) })),
         Dragged: ({ at }) => $.run(HoldClip.make({ step: HoldStep.Drag({ at }) })),
         LetGo: () => $.run(HoldClip.make({ step: HoldStep.LetGo() })),
         DoubleClickedLane: ({ spot }) => $.run(AddClip.make(spot)),
-        DoubleClickedClip: ({ clip }) => $.run(OpenClip.make({ clip }))
+        DoubleClickedClip: ({ clip }) => $.run(OpenClip.make({ clip })),
+        Stepped: ({ step, seen }) =>
+          $.run(StepClip.make({ step, seen: Option.getOrElse(seen, () => placed($.reads.place)) })),
+        Opened: () => $.run(...Option.toArray(Option.map($.reads.chosen, ({ clip }) => OpenClip.make({ clip }))))
       }),
-    PressedErase: ($) => $.run(...Option.toArray(Option.map($.reads.chosen, (clip) => EraseClip.make({ clip })))),
+    PressedErase: ($) => $.run(...Option.toArray(Option.map($.reads.chosen, ({ clip }) => EraseClip.make({ clip })))),
     Scrolled: ($, { event }) =>
       SheetEvent.match(event, {
         Sighted: ({ sight }) => $.evolve({ sight }),
         Stood: ({ place }) => $.run(ScrollTo.make(place))
       }),
-    Focused: ($, { focused }) => $.evolve({ focused })
+    Focused: ($, { focused }) => $.evolve({ focused }),
+    Sought: ($, { clip }) => $.evolve({ sought: clip, steps: $.model.steps + 1 })
   },
-  view: (h, { sight, focused }) => {
-    const { tracks, place, end, held } = h.reads
+  view: (h, { sight, focused, sought, steps }) => {
+    const { tracks, place, end, chosen, held, anyClips } = h.reads
     const { rows, bars } = sight
+    const chosenRow = Option.map(chosen, ({ track }) => tracks.indexOf(track))
+    // Sought only once it is the one chosen: not the one before it as the step goes.
+    const seek = Option.map(
+      Option.filter(chosen, ({ clip }) => Option.contains(sought, clip)),
+      ({ clip, track, tick, length }) => ({
+        clip,
+        row: tracks.indexOf(track),
+        from: tick / barTicks,
+        to: (tick + length) / barTicks,
+        step: steps
+      })
+    )
     const length = Math.max(end + roomBars, sight.reach)
     // Past the sheet's bars, the window's: the ruler cuts off what is past both.
     const ruled = Option.getOrElse(bars.to, () => length)
@@ -283,7 +352,7 @@ export const ArrangementNoDeps = Html.component({
       .children(
         h.div
           .class('arrangement__scroller')
-          .onMount(SheetScroll({ place }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event }))))
+          .onMount(SheetScroll({ place, seek }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event }))))
           .children(
             h.div.class('arrangement__sheet').children(
               h.div
@@ -333,8 +402,11 @@ export const ArrangementNoDeps = Html.component({
               h.div
                 .class('lanes')
                 .attrs({
-                  // A screen reader hears of clips once the keys reach them.
-                  'aria-hidden': 'true',
+                  role: 'listbox',
+                  'aria-label': 'Clips',
+                  // With no clip, out of the way of Tab; the focus it has stays as the last one is erased.
+                  tabindex: anyClips ? '0' : '-1',
+                  'aria-activedescendant': Option.getOrUndefined(Option.map(chosen, ({ clip }) => clipElementId(clip))),
                   'data-held': Option.getOrUndefined(Option.map(held, ({ by }) => by)),
                   // Holding a clip, they hold the pointer: what it is on, telling where the clip goes, or its end.
                   'data-hint': Option.getOrUndefined(
@@ -343,12 +415,15 @@ export const ArrangementNoDeps = Html.component({
                         ? `To ${beatText(tick)} on ${track}`
                         : `Length: ${lengthText(tick, length)}, to ${beatText(tick + length)}`
                     )
-                  )
+                  ),
+                  'data-keys-hint': anyClips ? keysHint : undefined
                 })
-                .onMount(LanePointer().pipe(Mount.map((event) => ArrangementMessage.Pointed({ event }))))
+                .onMount(LaneInput().pipe(Mount.map((event) => ArrangementMessage.Pointed({ event }))))
                 .children(
                   ...tracks.flatMap((track, row) =>
-                    within(rows, row) ? [Lane(h, { key: track, props: { track, row, bars } })] : []
+                    within(rows, row) || Option.contains(chosenRow, row)
+                      ? [Lane(h, { key: track, props: { track, row, bars } })]
+                      : []
                   )
                 ),
               h.div.class('playhead').attr('aria-hidden', 'true').onMount(DrawPlayhead())
@@ -369,6 +444,14 @@ export const ArrangementNoDeps = Html.component({
 export const Arrangement = ArrangementNoDeps.pipe(
   Component.provide(HoldClip.layer, { local: true }),
   Component.provide(
-    Layer.mergeAll(AddTrack.layer, AddClip.layer, EraseClip.layer, ScrollTo.layer, ChooseClip.layer, OpenClip.layer)
+    Layer.mergeAll(
+      AddTrack.layer,
+      AddClip.layer,
+      EraseClip.layer,
+      ScrollTo.layer,
+      ChooseClip.layer,
+      StepClip.layer,
+      OpenClip.layer
+    )
   )
 )

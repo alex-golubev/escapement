@@ -444,6 +444,26 @@
   border-color: var(--focus);
 }
 
+/* The keys on the clips: the lanes have the focus, the chosen clip shows it, ringed as a track's name is. */
+.lanes:focus-visible {
+  outline: none;
+}
+
+.lanes:focus-visible .clip[data-chosen] .clip__box {
+  outline: 0.125rem solid var(--focus);
+  outline-offset: 0.125rem;
+}
+
+/* With no clip chosen, as one just erased: the lanes in sight ringed, inside their edges, over what is on them. */
+.arrangement:has(.lanes:focus-visible:not([aria-activedescendant]))::after {
+  content: "";
+  position: absolute;
+  inset: var(--ruler-h) 0 0 var(--heads-w);
+  outline: 0.125rem solid var(--focus);
+  outline-offset: -0.125rem;
+  pointer-events: none;
+}
+
 /* With no track yet, over the lanes: what to do first. */
 .arrangement__none {
   position: absolute;

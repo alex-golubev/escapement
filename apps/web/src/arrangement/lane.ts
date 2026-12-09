@@ -1,6 +1,7 @@
 import { barTicks, type Id, storedId } from '@escapement/model'
-import { Option, Schema } from 'effect'
+import { Array, Option, Order, Schema } from 'effect'
 import { Html } from 'effect/ui/html'
+import { beatText, lengthText } from '../components/beats'
 import { coreFamily } from '../queries/core-shared'
 import { HeldBy, ProjectView } from '../services/project-view'
 import { ProjectSession } from '../services/session'
@@ -15,7 +16,10 @@ export const TrackLane = Schema.Struct({
   colour: Schema.String,
   /** Heard now, by the project and this page's solo. */
   heard: Schema.Boolean,
-  /** The earliest first: a later one over an earlier where they meet; a clip held over it last, where it goes. */
+  /**
+   * The earliest first, a clip held over it among them where it goes, as if let go there: a later one over an earlier
+   * where they meet, the held one over all.
+   */
   clips: Schema.Array(LaneClip),
   /** Its clip chosen on this page, if one is. */
   chosen: Schema.Option(storedId),
@@ -34,12 +38,16 @@ export const TrackLaneShared = coreFamily('TrackLane', Schema.Option(TrackLane),
   return Option.map(get(session.project.track(track)), ({ name, colour }): TrackLane => {
     const held = get(view.heldClip)
     const heldHere = Option.filter(held, (hold) => hold.track === track)
-    const clips = [
-      ...get(session.project.trackClips(track))
-        .filter(({ id }) => !Option.exists(held, ({ clip }) => clip === id))
-        .map(({ id, tick, length }) => ({ id, tick, length })),
-      ...Option.toArray(Option.map(heldHere, ({ clip, tick, length }) => ({ id: clip, tick, length })))
-    ]
+    const clips = Array.sortWith(
+      [
+        ...get(session.project.trackClips(track))
+          .filter(({ id }) => !Option.exists(held, ({ clip }) => clip === id))
+          .map(({ id, tick, length }) => ({ id, tick, length })),
+        ...Option.toArray(Option.map(heldHere, ({ clip, tick, length }) => ({ id: clip, tick, length })))
+      ],
+      ({ tick }) => tick,
+      Order.Number
+    )
     return {
       name,
       colour,
@@ -54,10 +62,15 @@ export const TrackLaneShared = coreFamily('TrackLane', Schema.Option(TrackLane),
 /** Ticks as the sheet places what is on it: in bars. */
 const inBars = (ticks: number) => ticks / barTicks
 
+/** The element of a clip on the sheet, by the clip's ID: the one the keys are on, as the sheet tells a screen reader. */
+export const clipElementId = (clip: Id) => `clip-${clip}`
+
 /**
- * A track's lane on its row: its clips in the bars drawn, each from where it starts and as long as it plays, in the
- * track's colour and named by it, an end to drag at its right; the chosen one framed, the one held whole lifted, the
- * one held by its end with it lit. The sheet hears the pointer on it.
+ * A track's lane on its row: its clips in the bars drawn, and the chosen one wherever it is, each from where it starts
+ * and as long as it plays, in the track's colour and named by it, an end to drag at its right; the chosen one framed,
+ * the one held whole lifted, the one held by its end with it lit. To a screen reader, a group of the sheet's list of
+ * clips named by the track, each clip an option named by its track, where it starts and how long it is, and where it
+ * stands among the track's clips, drawn or not. The sheet hears the pointer and the keys on it.
  */
 export const Lane = Html.component({
   name: 'Lane',
@@ -79,18 +92,30 @@ export const Lane = Html.component({
         lane
           .style({ '--row': String(row), '--colour': colour })
           .attrs({
+            role: 'group',
+            'aria-label': name,
             'data-unheard': heard ? undefined : '',
             'data-hint': "Double-click for a clip here, a bar long from the bar's start"
           })
           .children(
             ...clips
-              .filter(({ tick, length }) => meets(bars, inBars(tick), inBars(tick + length)))
-              .map(({ id, tick, length }) =>
+              .map((clip, at) => ({ ...clip, place: at + 1 }))
+              .filter(
+                ({ id, tick, length }) =>
+                  meets(bars, inBars(tick), inBars(tick + length)) || Option.contains(chosen, id)
+              )
+              .map(({ id, tick, length, place }) =>
                 h.div
                   .key(id)
                   .class('clip')
                   .style({ '--at': String(inBars(tick)), '--length': String(inBars(length)) })
                   .attrs({
+                    id: clipElementId(id),
+                    role: 'option',
+                    'aria-label': `${name}, ${beatText(tick)}, ${lengthText(tick, length)}`,
+                    'aria-selected': Option.contains(chosen, id) ? 'true' : 'false',
+                    'aria-posinset': String(place),
+                    'aria-setsize': String(clips.length),
                     'data-clip': id,
                     'data-chosen': Option.contains(chosen, id) ? '' : undefined,
                     'data-held': Option.getOrUndefined(

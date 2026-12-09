@@ -1,8 +1,9 @@
 import { Id, storedId } from '@escapement/model'
-import { Effect, MutableRef, Option, Queue, Record, Schema, Stream } from 'effect'
+import { Effect, Equivalence, MutableRef, Option, Queue, Record, Schema, Stream } from 'effect'
 import { Mount, UiSchema } from 'effect/ui'
 import { holdPointer, listen } from '../components/events'
 import { SheetPoint } from '../services/clip-holds'
+import { ClipStep } from '../services/clip-steps'
 import { HeldBy } from '../services/project-view'
 
 /** Rows drawn past those in sight, above and below: a quick scroll finds them there. */
@@ -38,6 +39,15 @@ const sameSight = Schema.toEquivalence(Sight)
 /** Where the sheet stands: so many tracks down, so many bars across. */
 export const Place = Schema.Struct({ down: Schema.Finite, across: Schema.Finite })
 export type Place = typeof Place.Type
+
+/** What of the sheet is in sight: from so many tracks down up to so many, and from so many bars across up to so many. */
+export const InSight = Schema.Struct({
+  top: Schema.Finite,
+  bottom: Schema.Finite,
+  left: Schema.Finite,
+  right: Schema.Finite
+})
+export type InSight = typeof InSight.Type
 
 const samePlace = Schema.toEquivalence(Place)
 
@@ -199,28 +209,117 @@ const sightsOf = (scroller: HTMLElement, start: Place) =>
 const scrollStands = '200 millis'
 
 /**
+ * A clip a key chose, for the sheet to scroll to: on which row, from 0, from which bar up to which, in parts of them;
+ * and by which step, counted: each step scrolls to it anew, a step to the clip chosen already too, and only a step does.
+ */
+export const Seek = Schema.Struct({
+  clip: storedId,
+  row: Schema.Int,
+  from: Schema.Finite,
+  to: Schema.Finite,
+  step: Schema.Int
+})
+export type Seek = typeof Seek.Type
+
+/** The same clip, by the same step: the clip moved by others since, or gone and back with an undo, is not sought again. */
+const sameSeek = Equivalence.make<Seek>((one, other) => one.clip === other.clip && one.step === other.step)
+
+/**
+ * Where a sight `size` long, scrolled to `at`, goes for what is from `from` up to `to` to be in it: as little as it
+ * can, to its start if it is longer.
+ */
+export const nearest = (at: number, size: number, from: number, to: number) => Math.min(from, Math.max(at, to - size))
+
+/**
+ * The lengths of the sheet in `scroller`, and how high and wide what is in sight of it is, under the ruler and right of
+ * the heads: none less than nothing, in a window too small for them. None on a sheet not laid out.
+ */
+const laidOut = (scroller: HTMLElement) =>
+  Option.map(
+    Option.liftPredicate(lengthsOf(scroller), ({ row, bar }) => row > 0 && bar > 0),
+    (lengths) => ({
+      ...lengths,
+      height: Math.max(0, scroller.clientHeight - lengths.ruler),
+      width: Math.max(0, scroller.clientWidth - lengths.heads)
+    })
+  )
+
+/** What of the sheet in `scroller` is in sight now: under the ruler, right of the heads. */
+export const inSightOf = (scroller: HTMLElement) =>
+  Option.map(
+    laidOut(scroller),
+    ({ row, bar, height, width }): InSight => ({
+      top: scroller.scrollTop / row,
+      bottom: (scroller.scrollTop + height) / row,
+      left: scroller.scrollLeft / bar,
+      right: (scroller.scrollLeft + width) / bar
+    })
+  )
+
+/** The sheet in `scroller` scrolled as little as it can for the clip sought to be in sight: under the ruler, by the heads. */
+const seekIn = (scroller: HTMLElement, { row, from, to }: Seek) =>
+  Option.map(laidOut(scroller), (lengths) =>
+    scroller.scrollTo({
+      top: nearest(scroller.scrollTop, lengths.height, row * lengths.row, (row + 1) * lengths.row),
+      left: nearest(scroller.scrollLeft, lengths.width, from * lengths.bar, to * lengths.bar)
+    })
+  )
+
+/**
+ * The sheet in `scroller` scrolled to each clip `seeks` asks for, once for each step: none between, as the clip is gone
+ * and back with an undo, doesn't make it a step again. Not laid out, as in a window too low for it, it scrolls at the
+ * first of `sights` that finds it laid out, the latest of them first; to the clip sought last, not those before it.
+ */
+export const seeksIn = (
+  scroller: HTMLElement,
+  seeks: Stream.Stream<Option.Option<Seek>>,
+  sights: Stream.Stream<unknown>
+) =>
+  seeks.pipe(
+    Stream.filter(Option.isSome),
+    Stream.map(({ value }) => value),
+    Stream.changesWith(sameSeek),
+    Stream.switchMap((seek) =>
+      sights.pipe(
+        Stream.mapEffect(() => Effect.sync(() => seekIn(scroller, seek))),
+        Stream.filter(Option.isSome),
+        Stream.take(1)
+      )
+    ),
+    Stream.drain
+  )
+
+/**
  * The sheet at `place` as it opens; then what of it is in sight as that changes, and its place as it stands, in tracks
- * and bars: at any size of the page it shows the same.
+ * and bars: at any size of the page it shows the same. A clip `seek` asks for is scrolled into sight.
  */
 export const SheetScroll = Mount.makeStream(
   'SheetScroll',
   // Started as the view is drawn, not once the commands are there: the first frame shows the sheet at its place.
-  { args: { place: Place }, beforeCommit: true },
-  (scroller: HTMLElement, { place }) =>
+  { args: { place: Place, seek: Schema.Option(Seek) }, beforeCommit: true },
+  (scroller: HTMLElement, { place }, changes) =>
     Stream.unwrap(
       Effect.map(Stream.share(sightsOf(scroller, place), { capacity: 'unbounded', replay: 1 }), (sights) =>
-        Stream.merge(
-          sights.pipe(
-            Stream.map(({ sight }) => sight),
-            Stream.changesWith(sameSight),
-            Stream.map((sight) => SheetEvent.Sighted({ sight }))
-          ),
-          sights.pipe(
-            Stream.map(({ place }) => place),
-            Stream.debounce(scrollStands),
-            Stream.changesWith(samePlace),
-            Stream.map((place) => SheetEvent.Stood({ place }))
-          )
+        Stream.mergeAll<SheetEvent, never, never>(
+          [
+            sights.pipe(
+              Stream.map(({ sight }) => sight),
+              Stream.changesWith(sameSight),
+              Stream.map((sight) => SheetEvent.Sighted({ sight }))
+            ),
+            sights.pipe(
+              Stream.map(({ place }) => place),
+              Stream.debounce(scrollStands),
+              Stream.changesWith(samePlace),
+              Stream.map((place) => SheetEvent.Stood({ place }))
+            ),
+            seeksIn(
+              scroller,
+              Stream.map(changes, ({ seek }) => seek),
+              sights
+            )
+          ],
+          { concurrency: 'unbounded' }
         )
       )
     )
@@ -375,19 +474,48 @@ export const LaneEvent = UiSchema.TaggedEnum({
   /** A double click on an empty place of a lane: where it asks for a clip. */
   DoubleClickedLane: { spot: LaneSpot },
   /** A double click on a clip: it asks for its notes. */
-  DoubleClickedClip: { clip: storedId }
+  DoubleClickedClip: { clip: storedId },
+  /** An arrow key, or the focus come by the keys: the choice of a clip stepped, from what of the sheet is in sight. */
+  Stepped: { step: ClipStep, seen: Schema.Option(InSight) },
+  /** Enter: the chosen clip's notes asked for. */
+  Opened: {}
 })
 export type LaneEvent = typeof LaneEvent.Type
 
+/** The step each arrow key takes. */
+const arrowSteps: Record.ReadonlyRecord<string, ClipStep> = {
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  ArrowUp: 'up',
+  ArrowDown: 'down'
+}
+
 /**
- * The presses, drags and double clicks on the lanes in `lanes`: the lanes hold the pointer that grabs a clip, so a
- * clip drawn on another lane, or a lane scrolled away, doesn't take it. One clip at a time: while one is held, other
- * presses do nothing. A double click is on what it is on: an empty place of a lane, or a clip; on the lanes themselves,
- * on the clip its last press grabbed, if it did, as a pointer the lanes hold clicks them, not the clip.
+ * What a key on the lanes tells, with none of Shift, Alt, Ctrl or Cmd held: an arrow, a step from what is `seen` now;
+ * Enter, the notes.
  */
-export const lanePointerIn = (lanes: HTMLElement) =>
+const keyed = (press: KeyboardEvent, seen: () => Option.Option<InSight>) =>
+  Option.filter(
+    Option.orElse(
+      Option.map(Record.get(arrowSteps, press.key), (step) => LaneEvent.Stepped({ step, seen: seen() })),
+      () => Option.liftPredicate(LaneEvent.Opened(), () => press.key === 'Enter')
+    ),
+    () => !(press.shiftKey || press.altKey || press.ctrlKey || press.metaKey)
+  )
+
+/**
+ * The presses, drags, double clicks and keys on the lanes in `lanes`: the lanes hold the pointer that grabs a clip, so a
+ * clip drawn on another lane, or a lane scrolled away, doesn't take it. One clip at a time: while one is held, other
+ * presses and the keys do nothing. A double click is on what it is on: an empty place of a lane, or a clip; on the lanes
+ * themselves, on the clip its last press grabbed, if it did, as a pointer the lanes hold clicks them, not the clip. The
+ * focus come by the keys from another element steps to where the choice is, or to the clip in sight nearest its top
+ * left; the focus the window gives back steps nowhere. A step tells what of the sheet is in sight as the key comes.
+ */
+export const laneInputIn = (lanes: HTMLElement) =>
   Stream.callback<LaneEvent>((queue) => {
     const offer = (event: LaneEvent) => Queue.offerUnsafe(queue, event)
+    const seen = () =>
+      Option.flatMap(Option.fromNullishOr(lanes.closest<HTMLElement>('.arrangement__scroller')), inSightOf)
     const held = MutableRef.make(Option.none<Hold>())
     /** The last press of the main button, by any pointer, with the clip it grabbed; none if it grabbed none. */
     const grabbed = MutableRef.make(Option.none<{ readonly press: PointerEvent; readonly clip: Id }>())
@@ -439,6 +567,17 @@ export const lanePointerIn = (lanes: HTMLElement) =>
           offer
         )
       ),
+      // Held, a clip mutes the keys, and the page's scroll too, which would move it under the pointer.
+      listen(lanes, 'keydown', (press) =>
+        Option.map(keyed(press, seen), (event) => {
+          press.preventDefault()
+          if (free()) offer(event)
+        })
+      ),
+      listen(lanes, 'focus', ({ relatedTarget }) => {
+        if (free() && relatedTarget !== null && lanes.matches(':focus-visible'))
+          offer(LaneEvent.Stepped({ step: 'here', seen: seen() }))
+      }),
       // The sheet's scroll moves the lanes under a pointer standing still; it reaches what holds it as it goes down.
       listen(
         lanes.ownerDocument.documentElement,
@@ -449,4 +588,4 @@ export const lanePointerIn = (lanes: HTMLElement) =>
     ])
   })
 
-export const LanePointer = Mount.makeStream('LanePointer', {}, lanePointerIn)
+export const LaneInput = Mount.makeStream('LaneInput', {}, laneInputIn)
