@@ -9,12 +9,25 @@ import { frameMount, heardOf } from '../components/frames'
 import { Icon } from '../components/icons'
 import { logged } from '../components/logged'
 import { coreShared } from '../queries/core-shared'
+import { ClipHolds, SheetPoint } from '../services/clip-holds'
 import { DomainOps } from '../services/domain-ops'
 import { ProjectView } from '../services/project-view'
 import { ProjectSession } from '../services/session'
 import { Head } from './head'
 import { Lane } from './lane'
-import { byFocus, HeadFocus, Holder, LaneSpot, LaneSpots, Place, SheetEvent, SheetScroll, Sight, within } from './sheet'
+import {
+  byFocus,
+  HeadFocus,
+  Holder,
+  LaneEvent,
+  LanePointer,
+  LaneSpot,
+  Place,
+  SheetEvent,
+  SheetScroll,
+  Sight,
+  within
+} from './sheet'
 import './arrangement.css'
 
 /** Bars past the arrangement's end on the sheet: room for what comes next. */
@@ -22,8 +35,14 @@ export const roomBars = 16
 
 const barBeats = barTicks / ticksPerQuarter
 
+const padded = (count: number) => String(count).padStart(2, '0')
+
+/** Where a tick on a beat is, as the ruler writes it: its bar and its beat, from 1, as `03.02.00`. */
+export const beatText = (tick: number) =>
+  `${padded(Math.floor(tick / barTicks) + 1)}.${padded(Math.floor((tick % barTicks) / ticksPerQuarter) + 1)}.00`
+
 /** A bar's number on the ruler, from 0, written as where it starts: `01.01.00`. */
-export const barText = (bar: number) => `${String(bar + 1).padStart(2, '0')}.01.00`
+export const barText = (bar: number) => beatText(bar * barTicks)
 
 /** Where the arrangement is heard, in bars from its start, as the playhead's `--at`. */
 export const DrawPlayhead = frameMount('DrawPlayhead', (playhead) => ({ frame }) => {
@@ -45,6 +64,16 @@ export const EndShared = coreShared(
 /** The clip chosen on this page, if one is. */
 export const ChosenClipShared = coreShared('ChosenClip', Schema.Option(storedId), (core, get) =>
   get(core(ProjectView).chosenClip)
+)
+
+/** Where the clip held on the sheet goes: onto which track, by its name, and from which tick. */
+export const HeldShared = coreShared(
+  'Held',
+  Schema.Option(Schema.Struct({ track: Schema.String, tick: Schema.Int })),
+  (core, get) =>
+    Option.flatMap(get(core(ProjectView).heldClip), ({ track, tick }) =>
+      Option.map(get(core(ProjectSession).project.track(track)), ({ name }) => ({ track: name, tick }))
+    )
 )
 
 /** How far the Arrangement is scrolled, down in tracks and across in bars. */
@@ -113,6 +142,52 @@ export class EraseClip extends Command.Service<EraseClip>()('arrangement/EraseCl
   )
 }
 
+/** The clip chosen on this page, or none: what a key acts on. */
+export class ChooseClip extends Command.Service<ChooseClip>()('arrangement/ChooseClip', {
+  args: { clip: Schema.Option(storedId) }
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      ProjectView,
+      (view) =>
+        ({ clip }) =>
+          logged(Effect.sync(() => view.chooseClip(clip)))
+    )
+  )
+}
+
+/** A step of a clip's hold, as its `ClipHold` takes it. */
+export const HoldStep = UiSchema.TaggedEnum({
+  Grab: { clip: storedId, at: SheetPoint },
+  Drag: { at: SheetPoint },
+  LetGo: {}
+})
+export type HoldStep = typeof HoldStep.Type
+
+/**
+ * A clip held on the sheet, step by step in the order they came: a release never goes before the move it ends with.
+ * Each Arrangement its own hold, let go of as it goes.
+ */
+export class HoldClip extends Command.Service<HoldClip>()('arrangement/HoldClip', {
+  args: { step: HoldStep },
+  mode: 'queue'
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Effect.flatMap(ClipHolds, (holds) => holds.hold),
+      (hold) =>
+        ({ step }) =>
+          logged(
+            HoldStep.match(step, {
+              Grab: ({ clip, at }) => hold.grab(clip, at),
+              Drag: ({ at }) => hold.drag(at),
+              LetGo: () => hold.letGo
+            })
+          )
+    )
+  )
+}
+
 /** Before the sheet tells what of it is in sight: no row, no bar. */
 const unseen: Sight = {
   rows: { from: 0, to: Option.some(0) },
@@ -122,7 +197,7 @@ const unseen: Sight = {
 
 export const ArrangementMessage = UiSchema.TaggedEnum({
   ClickedAddTrack: {},
-  DoubleClickedLane: { spot: LaneSpot },
+  Pointed: { event: LaneEvent },
   PressedErase: {},
   Scrolled: { event: SheetEvent },
   Focused: { focused: Schema.Option(Holder) }
@@ -131,7 +206,8 @@ export const ArrangementMessage = UiSchema.TaggedEnum({
 /**
  * The tracks' heads on the left, a row each, + Track under them; their lanes with their clips, the bars along the
  * ruler and down the lanes, and the playhead across them, drawn every frame. A double click on a lane adds a clip
- * there, chosen; Delete or Backspace erases the chosen one. The lanes scroll down under the ruler and across under the
+ * there, chosen; a press on a clip chooses it, and dragged, it goes by beats onto the track under the pointer, the hint
+ * line telling where; Delete or Backspace erases the chosen one. The lanes scroll down under the ruler and across under the
  * heads, as far as the view keeps, to `roomBars` past the arrangement's end. Only the rows in sight are drawn, and
  * three each way, and the head with the focus wherever it is, and those by it; of their bars, only the pieces in sight,
  * and one each way.
@@ -141,12 +217,25 @@ export const ArrangementNoDeps = Html.component({
   /** What of the sheet is in sight; the head with the focus. */
   model: Schema.Struct({ sight: Sight, focused: Schema.Option(Holder) }),
   message: ArrangementMessage,
-  reads: { tracks: TrackIdsShared, place: ScrolledToShared, end: EndShared, chosen: ChosenClipShared }
+  reads: {
+    tracks: TrackIdsShared,
+    place: ScrolledToShared,
+    end: EndShared,
+    chosen: ChosenClipShared,
+    held: HeldShared
+  }
 }).make({
   init: () => ({ sight: unseen, focused: Option.none() }),
   update: {
     ClickedAddTrack: ($) => $.run(AddTrack.make()),
-    DoubleClickedLane: ($, { spot }) => $.run(AddClip.make(spot)),
+    Pointed: ($, { event }) =>
+      LaneEvent.match(event, {
+        Pressed: () => $.run(ChooseClip.make({ clip: Option.none() })),
+        Grabbed: ({ clip, at }) => $.run(HoldClip.make({ step: HoldStep.Grab({ clip, at }) })),
+        Dragged: ({ at }) => $.run(HoldClip.make({ step: HoldStep.Drag({ at }) })),
+        LetGo: () => $.run(HoldClip.make({ step: HoldStep.LetGo() })),
+        DoubleClicked: ({ spot }) => $.run(AddClip.make(spot))
+      }),
     PressedErase: ($) => $.run(...Option.toArray(Option.map($.reads.chosen, (clip) => EraseClip.make({ clip })))),
     Scrolled: ($, { event }) =>
       SheetEvent.match(event, {
@@ -156,7 +245,7 @@ export const ArrangementNoDeps = Html.component({
     Focused: ($, { focused }) => $.evolve({ focused })
   },
   view: (h, { sight, focused }) => {
-    const { tracks, place, end } = h.reads
+    const { tracks, place, end, held } = h.reads
     const { rows, bars } = sight
     const length = Math.max(end + roomBars, sight.reach)
     // Past the sheet's bars, the window's: the ruler cuts off what is past both.
@@ -222,9 +311,16 @@ export const ArrangementNoDeps = Html.component({
                 ),
               h.div
                 .class('lanes')
-                // A screen reader hears of clips once the keys reach them.
-                .attr('aria-hidden', 'true')
-                .onMount(LaneSpots().pipe(Mount.map((spot) => ArrangementMessage.DoubleClickedLane({ spot }))))
+                .attrs({
+                  // A screen reader hears of clips once the keys reach them.
+                  'aria-hidden': 'true',
+                  'data-held': Option.isSome(held) ? '' : undefined,
+                  // Holding a clip, they hold the pointer: what it is on, telling where the clip goes.
+                  'data-hint': Option.getOrUndefined(
+                    Option.map(held, ({ track, tick }) => `To ${beatText(tick)} on ${track}`)
+                  )
+                })
+                .onMount(LanePointer().pipe(Mount.map((event) => ArrangementMessage.Pointed({ event }))))
                 .children(
                   ...tracks.flatMap((track, row) =>
                     within(rows, row) ? [Lane(h, { key: track, props: { track, row, bars } })] : []
@@ -246,5 +342,6 @@ export const ArrangementNoDeps = Html.component({
 })
 
 export const Arrangement = ArrangementNoDeps.pipe(
-  Component.provide(Layer.mergeAll(AddTrack.layer, AddClip.layer, EraseClip.layer, ScrollTo.layer))
+  Component.provide(HoldClip.layer, { local: true }),
+  Component.provide(Layer.mergeAll(AddTrack.layer, AddClip.layer, EraseClip.layer, ScrollTo.layer, ChooseClip.layer))
 )

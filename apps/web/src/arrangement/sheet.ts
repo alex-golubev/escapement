@@ -1,7 +1,8 @@
 import { Id, storedId } from '@escapement/model'
-import { Effect, Filter, MutableRef, Option, Queue, Record, Schema, Stream } from 'effect'
+import { Effect, MutableRef, Option, Queue, Record, Schema, Stream } from 'effect'
 import { Mount, UiSchema } from 'effect/ui'
-import { listen } from '../components/events'
+import { holdPointer, listen } from '../components/events'
+import { SheetPoint } from '../services/clip-holds'
 
 /** Rows drawn past those in sight, above and below: a quick scroll finds them there. */
 const overscan = 3
@@ -332,8 +333,97 @@ const spotOf = ({ target, clientX }: MouseEvent) =>
     )
   )
 
-/** Each double click on an empty place of a lane in `lanes`: where it asks for a clip. */
-export const laneSpotsIn = (lanes: HTMLElement) =>
-  Stream.fromEventListener<MouseEvent>(lanes, 'dblclick').pipe(Stream.filterMap(Filter.fromPredicateOption(spotOf)))
+/** The clip a pointer event is on, by its ID. */
+const clipAt = (target: EventTarget | null) =>
+  Option.flatMapNullishOr(
+    Option.flatMapNullishOr(
+      Option.liftPredicate(target, (target) => target instanceof Element),
+      (target) => target.closest('[data-clip]')
+    ),
+    (clip) => clip.getAttribute('data-clip')
+  )
 
-export const LaneSpots = Mount.makeStream('LaneSpots', {}, laneSpotsIn)
+/** How high a row of the lanes is and how wide a bar, in pixels; none on lanes not laid out. */
+const laneLengthsOf = (lanes: HTMLElement) =>
+  Option.liftPredicate(
+    { row: lengthOf(lanes, '--row-h'), bar: lengthOf(lanes, '--bar-w') },
+    ({ row, bar }) => row > 0 && bar > 0
+  )
+
+/** A pointer holding a clip on the lanes: the lanes' lengths as it grabbed it, and where it was last. */
+interface Hold {
+  readonly lengths: { readonly row: number; readonly bar: number }
+  readonly x: number
+  readonly y: number
+}
+
+/** What a press, a drag and a double click on the lanes tell. */
+export const LaneEvent = UiSchema.TaggedEnum({
+  /** A press of the main button on an empty place of a lane. */
+  Pressed: {},
+  /** A press of the main button on a clip, `at` where on the sheet: it holds the clip. */
+  Grabbed: { clip: storedId, at: SheetPoint },
+  /** The pointer holding a clip `at` where on the sheet, as it moves or the sheet scrolls under it. */
+  Dragged: { at: SheetPoint },
+  /** The clip let go. */
+  LetGo: {},
+  /** A double click on an empty place of a lane: where it asks for a clip. */
+  DoubleClicked: { spot: LaneSpot }
+})
+export type LaneEvent = typeof LaneEvent.Type
+
+/**
+ * The presses, drags and double clicks on the lanes in `lanes`: the lanes hold the pointer that grabs a clip, so a
+ * clip drawn on another lane, or a lane scrolled away, doesn't take it. One clip at a time: while one is held, other
+ * presses do nothing.
+ */
+export const lanePointerIn = (lanes: HTMLElement) =>
+  Stream.callback<LaneEvent>((queue) => {
+    const offer = (event: LaneEvent) => Queue.offerUnsafe(queue, event)
+    const held = MutableRef.make(Option.none<Hold>())
+    const free = () => Option.isNone(MutableRef.get(held))
+    const grabOf = ({ target }: PointerEvent) =>
+      Option.zipWith(clipAt(target), laneLengthsOf(lanes), (clip, lengths) => ({ clip: Id(clip), lengths }))
+    /** Where on the sheet the pointer is, as the lanes stand now: scrolled, they stand elsewhere. */
+    const pointOf = ({ lengths, x, y }: Hold): SheetPoint => {
+      const { left, top } = lanes.getBoundingClientRect()
+      return { row: (y - top) / lengths.row, bar: (x - left) / lengths.bar }
+    }
+    /** The pointer held now at `x`, `y`: where it takes the clip. */
+    const dragged = (x: number, y: number) =>
+      Option.map(MutableRef.get(held), (hold) => {
+        MutableRef.set(held, Option.some({ ...hold, x, y }))
+        offer(LaneEvent.Dragged({ at: pointOf({ ...hold, x, y }) }))
+      })
+    return Effect.all([
+      holdPointer(lanes, {
+        takes: (press) => free() && Option.isSome(grabOf(press)),
+        pressed: (press) =>
+          Option.map(grabOf(press), ({ clip, lengths }) => {
+            const hold: Hold = { lengths, x: press.clientX, y: press.clientY }
+            MutableRef.set(held, Option.some(hold))
+            offer(LaneEvent.Grabbed({ clip, at: pointOf(hold) }))
+          }),
+        moved: ({ clientX, clientY }) => dragged(clientX, clientY),
+        letGo: () => {
+          MutableRef.set(held, Option.none())
+          offer(LaneEvent.LetGo())
+        }
+      }),
+      listen(lanes, 'pointerdown', ({ button, target }) => {
+        if (button === 0 && free() && Option.isSome(laneAt(target))) offer(LaneEvent.Pressed())
+      }),
+      listen(lanes, 'dblclick', (click) =>
+        Option.map(spotOf(click), (spot) => offer(LaneEvent.DoubleClicked({ spot })))
+      ),
+      // The sheet's scroll moves the lanes under a pointer standing still; it reaches what holds it as it goes down.
+      listen(
+        lanes.ownerDocument.documentElement,
+        'scroll',
+        () => Option.map(MutableRef.get(held), ({ x, y }) => dragged(x, y)),
+        { capture: true, passive: true }
+      )
+    ])
+  })
+
+export const LanePointer = Mount.makeStream('LanePointer', {}, lanePointerIn)

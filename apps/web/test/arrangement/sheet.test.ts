@@ -8,8 +8,8 @@ import {
   barsInSight,
   type Holder,
   headFocusIn,
-  type LaneSpot,
-  laneSpotsIn,
+  LaneEvent,
+  lanePointerIn,
   meets,
   reachOf,
   rowsInSight,
@@ -148,35 +148,101 @@ describe('barAt', () => {
   })
 })
 
-describe('laneSpotsIn', () => {
+/**
+ * Lanes 64 pixels a row and 50 a bar, at 100 from the window's left and 20 from its top until scrolled, in a scroller:
+ * a lane of track `a` with a clip `c`; what they tell, in order.
+ */
+const lanesTelling = (laidOut = true) =>
+  Effect.gen(function* () {
+    const scroller = document.createElement('div')
+    scroller.innerHTML = `<div class="lanes" style="${laidOut ? '--row-h: 64px; --bar-w: 50px' : ''}"><div data-lane="a" style="--bar-w: 50px"><div class="clip" data-clip="c"><span>a</span></div></div></div>`
+    document.body.append(scroller)
+    yield* Effect.addFinalizer(() => Effect.sync(() => scroller.remove()))
+    const found = <E extends Element>(selector: string) =>
+      Option.getOrThrow(Option.fromNullishOr(scroller.querySelector<E & HTMLElement>(selector)))
+    const lanes = found('.lanes')
+    const rect = vi.spyOn(lanes, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 20, 800, 640))
+    const told = yield* Queue.unbounded<LaneEvent>()
+    yield* Effect.forkScoped(
+      Stream.runForEach(lanePointerIn(lanes), (event) => Queue.offer(told, event)),
+      { startImmediately: true }
+    )
+    const pointer = (type: string, on: Element, x: number, y: number, init: PointerEventInit = {}) =>
+      on.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, buttons: 1, clientX: x, clientY: y, ...init })
+      )
+    /** The next `count` it tells, in order: what it tells last in a test shows nothing came before it but these. */
+    const tellings = (count: number) =>
+      Effect.map(Queue.takeN(told, count).pipe(Effect.timeout('1 second')), (taken) => Array.from(taken))
+    return {
+      scroller,
+      lanes,
+      lane: found('[data-lane]'),
+      clip: found('.clip'),
+      name: found('.clip span'),
+      rect,
+      pointer,
+      tellings
+    }
+  })
+
+describe('lanePointerIn', () => {
   it.live(
-    'tells the track and the bar of a double click on an empty place of a lane: not on a clip, nor past the lanes',
+    'a press on a clip grabs it, telling where on the sheet in rows and bars; a move or a scroll drags it, until let go; while it is held, other presses do nothing',
     () =>
       Effect.gen(function* () {
-        const lanes = document.createElement('div')
-        lanes.innerHTML = '<div data-lane="a" style="--bar-w: 50px"><div class="clip"><span>a</span></div></div>'
-        const clip = lanes.querySelector('.clip')
-        document.body.append(lanes)
-        yield* Effect.addFinalizer(() => Effect.sync(() => lanes.remove()))
-        const lane = lanes.firstElementChild
-        const name = lanes.querySelector('.clip span')
-        expect([lane, name]).not.toContain(null)
-        vi.spyOn(lane as Element, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 800, 64))
-        const told = yield* Queue.unbounded<LaneSpot>()
-        yield* Effect.forkScoped(
-          Stream.runForEach(laneSpotsIn(lanes), (spot) => Queue.offer(told, spot)),
-          { startImmediately: true }
-        )
-        const doubleClick = (on: Element | null, clientX: number) =>
-          on?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX }))
+        const { scroller, lanes, lane, clip, name, rect, pointer, tellings } = yield* lanesTelling()
+        pointer('pointerdown', name, 125, 52)
+        expect(lanes.hasPointerCapture(1)).toBe(true)
+        pointer('pointermove', lanes, 175, 84)
+        // Scrolled a bar across and a row down, the pointer standing still.
+        rect.mockReturnValue(new DOMRect(50, -44, 800, 640))
+        scroller.dispatchEvent(new Event('scroll'))
+        pointer('pointerdown', clip, 175, 84, { pointerId: 2 })
+        pointer('pointerdown', lane, 175, 84, { pointerId: 2 })
+        lanes.releasePointerCapture(1)
+        lanes.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 1 }))
+        pointer('pointermove', lanes, 200, 84)
+        scroller.dispatchEvent(new Event('scroll'))
+        pointer('pointerdown', lane, 300, 52)
+        expect(yield* tellings(5)).toEqual([
+          LaneEvent.Grabbed({ clip: Id('c'), at: { row: 0.5, bar: 0.5 } }),
+          LaneEvent.Dragged({ at: { row: 1, bar: 1.5 } }),
+          LaneEvent.Dragged({ at: { row: 2, bar: 2.5 } }),
+          LaneEvent.LetGo(),
+          LaneEvent.Pressed()
+        ])
+      }).pipe(Effect.scoped)
+  )
+
+  it.live(
+    'a press of the main button on an empty place of a lane tells so; on lanes not laid out, a clip is not grabbed',
+    () =>
+      Effect.gen(function* () {
+        const { lanes, lane, clip, pointer, tellings } = yield* lanesTelling(false)
+        pointer('pointerdown', clip, 125, 52)
+        pointer('pointerdown', lane, 300, 52, { button: 2 })
+        pointer('pointerdown', lanes, 300, 600)
+        pointer('pointerdown', lane, 300, 52)
+        expect([yield* tellings(1), lanes.hasPointerCapture(1)]).toEqual([[LaneEvent.Pressed()], false])
+      }).pipe(Effect.scoped)
+  )
+
+  it.live(
+    'a double click on an empty place of a lane tells its track and the bar under the pointer: not on a clip, nor past the lanes',
+    () =>
+      Effect.gen(function* () {
+        const { lanes, lane, clip, name, tellings } = yield* lanesTelling()
+        vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 800, 64))
+        const doubleClick = (on: Element, clientX: number) =>
+          on.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX }))
         doubleClick(name, 130)
         // By its box, in its time.
         doubleClick(clip, 145)
         doubleClick(lanes, 130)
         doubleClick(lane, 99)
         doubleClick(lane, 275)
-        expect(yield* Queue.take(told).pipe(Effect.timeout('1 second'))).toEqual({ track: Id('a'), bar: 3 })
-        expect(yield* Queue.size(told)).toBe(0)
+        expect(yield* tellings(1)).toEqual([LaneEvent.DoubleClicked({ spot: { track: Id('a'), bar: 3 } })])
       }).pipe(Effect.scoped)
   )
 })

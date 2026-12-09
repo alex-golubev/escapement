@@ -286,3 +286,46 @@ test('a click chooses a clip, and a new one is chosen; Delete erases the chosen 
   await page.keyboard.press('Backspace')
   await expect(clips).toHaveCount(1)
 })
+
+test('a clip dragged goes by beats onto the track under the pointer, the hint line telling where; let go, it stays there, and undo takes it back', async ({
+  page
+}) => {
+  await page.goto('/')
+  await newProject(page)
+  const add = page.getByRole('button', { name: 'Add a track', exact: true })
+  await add.click()
+  await add.click()
+  await expect(heads(page)).toHaveCount(2)
+  const lanes = page.locator('.lanes > .lane')
+  const line = page.getByRole('contentinfo')
+  /** Where each lane's clips start, in bars, top to bottom. */
+  const ats = () =>
+    lanes.evaluateAll((all) =>
+      all.map((lane) =>
+        Array.from(lane.querySelectorAll<HTMLElement>('.clip'), (clip) => clip.style.getPropertyValue('--at'))
+      )
+    )
+  const [first, second] = [await lanes.nth(0).boundingBox(), await lanes.nth(1).boundingBox()]
+  const bar = await barWidth(page)
+  const middle = (box: typeof first) => (box?.y ?? 0) + (box?.height ?? 0) / 2
+  const x = (first?.x ?? 0) + bar / 2
+
+  await page.mouse.dblclick(x, middle(first))
+  await expect.poll(ats).toEqual([['0'], []])
+  await page.mouse.move(x, middle(first))
+  await page.mouse.down()
+  // A bar and a beat on, a row down.
+  await page.mouse.move(x + 1.25 * bar, middle(second), { steps: 5 })
+  await expect(line).toHaveText('To 02.02.00 on Synth 2')
+  await expect.poll(ats).toEqual([[], ['1.25']])
+  await page.mouse.up()
+  await expect(line).not.toHaveText(/^To /)
+  await expect.poll(ats).toEqual([[], ['1.25']])
+  await expect(page.locator('.clip[data-chosen]')).toHaveCount(1)
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect.poll(ats).toEqual([['0'], []])
+  // The clip is where it was: a press let go there writes nothing, and redo puts it back.
+  await page.mouse.click(x, middle(first))
+  await page.keyboard.press('ControlOrMeta+Shift+z')
+  await expect.poll(ats).toEqual([[], ['1.25']])
+})

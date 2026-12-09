@@ -10,6 +10,7 @@ import { pageLayer } from '../browser/page'
 import { projectStoreLayer } from '../browser/project-store'
 import { pageReopenLayer } from '../browser/reopen'
 import { tabChannelsLayer } from '../browser/tab-channels'
+import { clipHoldsLayer } from '../services/clip-holds'
 import { domainOpsLayer } from '../services/domain-ops'
 import { engineHostLayer, engineModuleLayer } from '../services/engine-host'
 import { coreInRegistry } from '../queries/core-shared'
@@ -33,7 +34,7 @@ const coreServicesLayer = Layer.mergeAll(
   // With the faults its address may ask for.
   faultsLayer.pipe(Layer.provideMerge(engineHostLayer)),
   tabSyncLayer,
-  projectViewLayer,
+  clipHoldsLayer.pipe(Layer.provideMerge(projectViewLayer)),
   leavingLayer
 ).pipe(
   Layer.provideMerge(Layer.mergeAll(domainOpsLayer, viewStoreLayer, preferencesLayer)),
