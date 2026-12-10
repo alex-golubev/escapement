@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { Option } from 'effect'
 import { describe, expect, test } from 'vitest'
-import { focusing, type Hand, hintOf, nowhere, pointing, under } from '../../src/components/hints'
+import { focusing, type Hand, hintOf, keying, nowhere, pointing, under } from '../../src/components/hints'
 
 /**
  * A strip with a hint, on it the tempo with its own and its value in it, Stop with its own, a notice with none; past
@@ -73,6 +73,17 @@ describe('the hint line', () => {
   test('tells of no focus the page does not show', () => {
     const { stop, past } = page()
     expect(told(pointing(past), focusing(stop))).toBe(undefined)
+  })
+
+  test('tells of a focus the page does not show once a key the page took is pressed there; moved on, no more', () => {
+    const { tempo, stop, past } = page()
+    // None has the focus here: as one a click gave, which the browser doesn't show after a key with Alt.
+    expect([
+      told(pointing(past), keying(stop)),
+      told(pointing(past), keying(stop), focusing(stop)),
+      told(pointing(past), keying(stop), focusing(tempo)),
+      told(pointing(past), keying(stop), focusing(tempo), focusing(stop))
+    ]).toEqual(['Stop', 'Stop', undefined, undefined])
   })
 
   test('tells anew of a hint the page changes, and no more of an element it takes away', () => {
