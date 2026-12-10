@@ -312,7 +312,7 @@ describe('laneInputIn', () => {
   )
 
   it.live(
-    'an arrow steps the choice that way, Enter asks for the notes, Delete or Backspace for the erase, kept from the page; not with Shift, Alt, Ctrl or Cmd or another key; with a clip held, kept from the page, telling nothing',
+    'an arrow steps the choice that way, Enter asks for the notes, Delete or Backspace for the erase, kept from the page; not with Shift, Ctrl or Cmd or another key; with a clip held, kept from the page, telling nothing',
     () =>
       Effect.gen(function* () {
         const { scroller, lanes, name, pointer, tellings } = yield* lanesTelling()
@@ -327,7 +327,7 @@ describe('laneInputIn', () => {
         )
         const passed = [
           key('ArrowLeft', { shiftKey: true }),
-          key('ArrowRight', { altKey: true }),
+          key('ArrowRight', { altKey: true, ctrlKey: true }),
           key('ArrowUp', { ctrlKey: true }),
           key('Enter', { metaKey: true }),
           key('Delete', { shiftKey: true }),
@@ -353,6 +353,132 @@ describe('laneInputIn', () => {
           LaneEvent.Grabbed({ clip: Id('c'), by: 'whole', at: { row: 0.5, bar: 0.5 } }),
           LaneEvent.LetGo(),
           LaneEvent.Stepped({ step: 'up', seen })
+        ])
+      }).pipe(Effect.scoped)
+  )
+
+  it.live(
+    'Alt and an arrow holds the chosen clip by the keys and nudges it that way, and with Shift and ← or →, its end, kept from the page; let go with that key, Alt or Shift, or the focus; Alt with Shift and ↑ or ↓, or Ctrl or Cmd, is not a nudge',
+    () =>
+      Effect.gen(function* () {
+        const { lanes, tellings } = yield* lanesTelling()
+        lanes.setAttribute('aria-activedescendant', 'clip-c')
+        const key = (type: string, key: string, init: KeyboardEventInit = {}) =>
+          lanes.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true, ...init }))
+        const alt = { altKey: true }
+        const kept = [
+          key('keydown', 'ArrowLeft', alt),
+          key('keydown', 'ArrowRight', { ...alt, repeat: true }),
+          key('keydown', 'ArrowUp', alt),
+          key('keydown', 'ArrowDown', alt),
+          key('keydown', 'ArrowLeft', { ...alt, shiftKey: true }),
+          key('keydown', 'ArrowRight', { ...alt, shiftKey: true })
+        ]
+        const passed = [
+          key('keydown', 'ArrowUp', { ...alt, shiftKey: true }),
+          key('keydown', 'ArrowLeft', { ...alt, metaKey: true }),
+          key('keydown', 'ArrowLeft', { ...alt, ctrlKey: true })
+        ]
+        // Let go with the arrow; other keys up let go of nothing held; then by Alt, by Shift and by the focus.
+        key('keyup', 'ArrowRight')
+        key('keyup', 'ArrowRight')
+        key('keyup', 'a')
+        key('keydown', 'ArrowRight', alt)
+        key('keyup', 'Alt')
+        key('keydown', 'ArrowRight', { ...alt, shiftKey: true })
+        key('keyup', 'Shift')
+        key('keydown', 'ArrowLeft', alt)
+        lanes.dispatchEvent(new FocusEvent('blur'))
+        lanes.dispatchEvent(new FocusEvent('blur'))
+        expect([kept, passed]).toEqual([Array.from({ length: 6 }, () => false), Array.from({ length: 3 }, () => true)])
+        const whole = (way: 'left' | 'right' | 'up' | 'down') => LaneEvent.Nudged({ nudge: { by: 'whole', way } })
+        const end = (way: 'left' | 'right') => LaneEvent.Nudged({ nudge: { by: 'end', way } })
+        expect(yield* tellings(13)).toEqual([
+          whole('left'),
+          whole('right'),
+          whole('up'),
+          whole('down'),
+          end('left'),
+          end('right'),
+          LaneEvent.LetGo(),
+          whole('right'),
+          LaneEvent.LetGo(),
+          end('right'),
+          LaneEvent.LetGo(),
+          whole('left'),
+          LaneEvent.LetGo()
+        ])
+      }).pipe(Effect.scoped)
+  )
+
+  it.live(
+    'once the keys let go of a clip, an arrow held repeats nothing until pressed anew; with none chosen, Alt and an arrow hold nothing; a press elsewhere lets go',
+    () =>
+      Effect.gen(function* () {
+        const { lanes, lane, pointer, tellings } = yield* lanesTelling()
+        const key = (type: string, key: string, init: KeyboardEventInit = {}) =>
+          lanes.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true, ...init }))
+        // None chosen: the press after it is heard.
+        key('keydown', 'ArrowRight', { altKey: true })
+        pointer('pointerdown', lane, 300, 52)
+        key('keyup', 'ArrowRight')
+        lanes.setAttribute('aria-activedescendant', 'clip-c')
+        key('keydown', 'ArrowRight', { altKey: true, shiftKey: true })
+        key('keyup', 'Shift')
+        // → still down: its repeats, with Alt and then alone, are still of that hold.
+        const repeats = [
+          key('keydown', 'ArrowRight', { altKey: true, repeat: true }),
+          key('keydown', 'ArrowRight', { repeat: true })
+        ]
+        key('keyup', 'Alt')
+        key('keyup', 'ArrowRight')
+        key('keydown', 'ArrowLeft')
+        key('keydown', 'ArrowLeft', { repeat: true })
+        key('keydown', 'ArrowDown', { altKey: true })
+        document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+        expect(repeats).toEqual([false, false])
+        expect(yield* tellings(7)).toEqual([
+          LaneEvent.Pressed(),
+          LaneEvent.Nudged({ nudge: { by: 'end', way: 'right' } }),
+          LaneEvent.LetGo(),
+          LaneEvent.Stepped({ step: 'left', seen: Option.none() }),
+          LaneEvent.Stepped({ step: 'left', seen: Option.none() }),
+          LaneEvent.Nudged({ nudge: { by: 'whole', way: 'down' } }),
+          LaneEvent.LetGo()
+        ])
+      }).pipe(Effect.scoped)
+  )
+
+  it.live(
+    'while the keys hold a clip, the pointer on the lanes grabs and presses nothing, double clicks nothing, and the other keys tell nothing; while the pointer holds one, the keys nudge nothing',
+    () =>
+      Effect.gen(function* () {
+        const { lanes, lane, name, pointer, tellings } = yield* lanesTelling()
+        lanes.setAttribute('aria-activedescendant', 'clip-c')
+        const key = (type: string, key: string, init: KeyboardEventInit = {}) =>
+          lanes.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true, ...init }))
+        key('keydown', 'ArrowRight', { altKey: true })
+        pointer('pointerdown', name, 125, 52)
+        const captured = lanes.hasPointerCapture(1)
+        pointer('pointerdown', lane, 300, 52)
+        lane.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 300 }))
+        const muted = [key('keydown', 'Enter'), key('keydown', 'ArrowDown')]
+        key('keydown', 'ArrowDown', { altKey: true })
+        key('keyup', 'ArrowDown')
+        pointer('pointerdown', name, 125, 52)
+        const held = key('keydown', 'ArrowRight', { altKey: true })
+        key('keyup', 'ArrowRight')
+        lanes.releasePointerCapture(1)
+        lanes.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 1 }))
+        key('keydown', 'Enter')
+        expect([captured, muted, held]).toEqual([false, [false, false], false])
+        expect(yield* tellings(6)).toEqual([
+          LaneEvent.Nudged({ nudge: { by: 'whole', way: 'right' } }),
+          LaneEvent.Nudged({ nudge: { by: 'whole', way: 'down' } }),
+          LaneEvent.LetGo(),
+          LaneEvent.Grabbed({ clip: Id('c'), by: 'whole', at: { row: 0.5, bar: 0.5 } }),
+          LaneEvent.LetGo(),
+          LaneEvent.Opened()
         ])
       }).pipe(Effect.scoped)
   )

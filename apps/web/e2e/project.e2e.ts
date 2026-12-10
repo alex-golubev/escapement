@@ -5,7 +5,7 @@ import { newProject, reload, test } from './page'
 const opened = async (page: Page) => {
   await page.goto('/')
   await newProject(page)
-  await expect(page.getByRole('status')).toHaveText('')
+  await expect(page.getByRole('banner').getByRole('status')).toHaveText('')
 }
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })

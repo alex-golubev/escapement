@@ -10,7 +10,7 @@ const stop = 'Stop: back to the start; only for you, the other tabs play on'
 const started = async (page: Page) => {
   await page.goto('/')
   await newProject(page)
-  await expect(page.getByRole('status')).toHaveText('')
+  await expect(page.getByRole('banner').getByRole('status')).toHaveText('')
 }
 
 test('the hint line tells of what the pointer is on, anew as its hint changes; past the controls, of nothing', async ({

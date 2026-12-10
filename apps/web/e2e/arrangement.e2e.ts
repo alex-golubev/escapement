@@ -463,7 +463,7 @@ test('Tab reaches the clips, the sheet going to the chosen one; the arrows go fr
   await expect(chosen).toHaveAccessibleName(far ?? '')
   expect(await ring()).toBe('solid')
   await expect(page.getByRole('contentinfo')).toHaveText(
-    'Clips: arrows go from clip to clip, Enter shows its notes in the panel, Delete erases it'
+    'Clips: arrows go from clip to clip, Alt+arrows move it, Alt+Shift+←/→ its end; Enter shows its notes in the panel, Delete erases it'
   )
   // Back along the track to the first, the sheet following; down onto the second track.
   await page.keyboard.press('ArrowLeft')
@@ -487,4 +487,83 @@ test('Tab reaches the clips, the sheet going to the chosen one; the arrows go fr
   await expect(chosen).not.toHaveAccessibleName('Synth, 01.01.00, 1 bar')
   expect(await ring()).toBe('solid')
   await expect.poll(chosenSeen).toBe(true)
+})
+
+test('Alt and the arrows move the chosen clip by beats, onto another track too, and with Shift its end, the hint line telling where, the sheet following; let go, it stays, a screen reader hearing where, a key held one step of undo', async ({
+  page
+}) => {
+  await page.goto('/')
+  await newProject(page)
+  const add = page.getByRole('button', { name: 'Add a track', exact: true })
+  await add.click()
+  await add.click()
+  await expect(heads(page)).toHaveCount(2)
+  const lanes = page.locator('.lanes > .lane')
+  const line = page.getByRole('contentinfo')
+  const told = page.getByRole('region', { name: 'Arrangement' }).getByRole('status')
+  /** Where each lane's clips start and how long they are, in bars, top to bottom. */
+  const ats = () =>
+    lanes.evaluateAll((all) =>
+      all.map((lane) =>
+        Array.from(
+          lane.querySelectorAll<HTMLElement>('.clip'),
+          ({ style }) => `${style.getPropertyValue('--at')}+${style.getPropertyValue('--length')}`
+        )
+      )
+    )
+  /** Whether the chosen clip is seen whole: right of the heads, left of the window's edge. */
+  const chosenSeen = () =>
+    page.evaluate(() => {
+      const box = document.querySelector('.clip[data-chosen] .clip__box')?.getBoundingClientRect()
+      const heads = document.querySelector('.heads')?.getBoundingClientRect()
+      const scroller = document.querySelector('.arrangement__scroller')?.getBoundingClientRect()
+      return box !== undefined && box.left >= (heads?.right ?? 0) && box.right <= (scroller?.right ?? 0)
+    })
+  /** → held down, so many repeats of it. */
+  const repeated = (count: number) =>
+    Array.from({ length: count }).reduce<Promise<void>>(
+      (before) => before.then(() => page.keyboard.down('ArrowRight')),
+      Promise.resolve()
+    )
+  const first = await lanes.nth(0).boundingBox()
+  const bar = await barWidth(page)
+  // A clip at the start of the first track, chosen, the focus on the sheet.
+  await page.mouse.dblclick((first?.x ?? 0) + bar / 2, (first?.y ?? 0) + (first?.height ?? 0) / 2)
+  await expect.poll(ats).toEqual([['0+1'], []])
+  await page.mouse.move(0, 0)
+
+  // Held down, a beat and three more as it repeats: a bar on. Let go; then down a track.
+  await page.keyboard.down('Alt')
+  await page.keyboard.down('ArrowRight')
+  await expect(line).toHaveText('To 01.02.00 on Synth')
+  await repeated(3)
+  await expect(line).toHaveText('To 02.01.00 on Synth')
+  await page.keyboard.up('ArrowRight')
+  await expect(line).not.toHaveText(/^To /)
+  await expect(told).toHaveText('To 02.01.00 on Synth')
+  await page.keyboard.press('ArrowDown')
+  await expect(told).toHaveText('To 02.01.00 on Synth 2')
+  await page.keyboard.up('Alt')
+  await expect.poll(ats).toEqual([[], ['1+1']])
+  // Each key held, a step of undo.
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect.poll(ats).toEqual([['1+1'], []])
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect.poll(ats).toEqual([['0+1'], []])
+
+  // Its end, a beat on.
+  await page.keyboard.press('Alt+Shift+ArrowRight')
+  await expect(told).toHaveText('Length: 1 bar 1 beat, to 02.02.00')
+  await expect.poll(ats).toEqual([['0+1.25'], []])
+
+  // Far across, past the window's edge: the sheet follows.
+  await page.keyboard.down('Alt')
+  await repeated(100)
+  await expect(line).toHaveText('To 26.01.00 on Synth')
+  await expect.poll(chosenSeen).toBe(true)
+  expect(await scrolledAcross(page)).toBeGreaterThan(0)
+  await page.keyboard.up('ArrowRight')
+  await page.keyboard.up('Alt')
+  await expect(told).toHaveText('To 26.01.00 on Synth')
+  await expect.poll(ats).toEqual([['25+1.25'], []])
 })

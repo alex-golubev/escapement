@@ -506,3 +506,14 @@
   border-left: 0.3125rem solid transparent;
   transform: translateX(-50%);
 }
+
+/* What the keys did to a clip held, for a screen reader: out of sight, not out of its reach. */
+.arrangement__told {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
