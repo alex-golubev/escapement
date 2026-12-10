@@ -50,7 +50,7 @@ const newEngineAfter = (
     await playing(page)
     await cameBack(page, fault)
     await playsOn(page)
-    await expect(page.getByRole('status')).toHaveText('')
+    await expect(page.getByRole('banner').getByRole('status')).toHaveText('')
   })
 
 newEngineAfter('panicAudio', [failure('ProcessorError')])
@@ -76,7 +76,7 @@ breaking(
     await cameBack(page, 'panicAudio')
     await cameBack(page, 'panicAudio')
     await breaks(page, 'panicAudio')
-    await expect(page.getByRole('status')).toHaveText('Sound stopped — reload the page')
+    await expect(page.getByRole('banner').getByRole('status')).toHaveText('Sound stopped — reload the page')
     await expect(page.getByRole('button', { name: 'Play' })).toHaveAttribute('aria-pressed', 'false')
   }
 )
@@ -87,7 +87,7 @@ breaking(
   async (page) => {
     await playing(page)
     await breaks(page, 'breakSaving')
-    const status = page.getByRole('status')
+    const status = page.getByRole('banner').getByRole('status')
     await expect(status).toHaveText('Not saved: the browser refused')
     await status.getByText('Not saved: the browser refused').hover()
     await expect(page.getByRole('contentinfo')).toHaveText(

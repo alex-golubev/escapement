@@ -3,7 +3,7 @@ import { barBeats, type Id, type ProjectAtoms } from '@escapement/model'
 import { Array, Context, Effect, Equal, Function, Layer, MutableRef, Number, Option, Schema, type Scope } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
 import { DomainOps } from './domain-ops'
-import { type HeldBy, type HeldTo, ProjectView } from './project-view'
+import { type HeldBy, type HeldClip, type HeldTo, ProjectView } from './project-view'
 import { ProjectSession } from './session'
 
 /** Where on the sheet: so many rows down and bars across from its start, in parts of them. */
@@ -40,18 +40,61 @@ export const heldAt = (tracks: ReadonlyArray<Id>, { by, from, length, grab }: Gr
       )
     : Option.some<HeldTo>({ by: 'end', end: onBeat(from + length) + beatsOn(grab, at) })
 
+/** Which way a key takes a clip held: whole, along its track either way or onto the track above or below; by its end, either way. */
+export const Nudge = Schema.Union([
+  Schema.Struct({ by: Schema.Literal('whole'), way: Schema.Literals(['left', 'right', 'up', 'down']) }),
+  Schema.Struct({ by: Schema.Literal('end'), way: Schema.Literals(['left', 'right']) })
+])
+export type Nudge = typeof Nudge.Type
+
+/** A beat either way, in beats. */
+const beatsTo = { left: -1, right: 1 } as const
+
+/** The track `by` rows on from `track` among `tracks`; past them, `track`. */
+const trackOn = (tracks: ReadonlyArray<Id>, track: Id, by: number) =>
+  Option.getOrElse(
+    Option.flatMap(
+      Array.findFirstIndex(tracks, (one) => one === track),
+      (at) => Array.get(tracks, at + by)
+    ),
+    () => track
+  )
+
+/** Where a key takes a clip held whole, from where it is `shown`. */
+const wholeNudges: Record<
+  Extract<Nudge, { by: 'whole' }>['way'],
+  (tracks: ReadonlyArray<Id>, shown: HeldClip) => HeldTo
+> = {
+  left: (_tracks, { track, tick }) => ({ by: 'whole', track, tick: Math.max(0, onBeat(tick) - ticksPerQuarter) }),
+  right: (_tracks, { track, tick }) => ({ by: 'whole', track, tick: onBeat(tick) + ticksPerQuarter }),
+  up: (tracks, { track, tick }) => ({ by: 'whole', track: trackOn(tracks, track, -1), tick }),
+  down: (tracks, { track, tick }) => ({ by: 'whole', track: trackOn(tracks, track, 1), tick })
+}
+
+/**
+ * Where a key `nudge` takes a clip held, from where it is `shown`, kept in time, so a key back moves it at once. Whole: a
+ * beat on from its own, as the pointer takes it, not before the start; or onto the track of `tracks` above or below,
+ * where there is one. By its end: its end a beat on from its own.
+ */
+export const nudgedTo = (tracks: ReadonlyArray<Id>, shown: HeldClip, nudge: Nudge): HeldTo =>
+  nudge.by === 'whole'
+    ? wholeNudges[nudge.way](tracks, shown)
+    : { by: 'end', end: onBeat(shown.tick + shown.length) + beatsTo[nudge.way] * ticksPerQuarter }
+
 /** A hold, by its identity: gone once its scope closes, and from then on it grabs nothing. */
 interface Owner {
   gone: boolean
 }
 
 /**
- * A clip held: by which hold, which clip, how it was as it was grabbed, what the pointer asked of it then and asks now,
- * and how its action ends.
+ * A clip held: by which hold, which clip, how the pointer grabbed it, what was asked of it at first and is now, and how
+ * its action ends.
  */
-interface Holding extends Grabbed {
+interface Holding {
   readonly owner: Owner
   readonly clip: Id
+  /** None, held by a key. */
+  readonly grabbed: Option.Option<Grabbed>
   readonly first: HeldTo
   readonly to: HeldTo
   readonly end: () => void
@@ -65,8 +108,17 @@ export interface ClipHold {
    * the pointer moves; a clip not live is chosen, not held.
    */
   readonly grab: (clip: Id, by: HeldBy, at: SheetPoint) => Effect.Effect<void>
-  /** The clip held goes, or its end does, where the pointer `at` asks: over the document, which has it as it was. */
+  /**
+   * The clip held goes, or its end does, where the pointer `at` asks: over the document, which has it as it was. Held by
+   * a key, it stays.
+   */
   readonly drag: (at: SheetPoint) => Effect.Effect<void>
+  /**
+   * Holds the clip as a key does, by what `nudge` moves, unless this hold holds it so already, letting go of one held
+   * first as `grab` does; and takes it a step that way from where it is held, over the document. A clip not live is
+   * chosen, not held.
+   */
+  readonly nudge: (clip: Id, nudge: Nudge) => Effect.Effect<void>
   /**
    * Writes where the clip is held into the document, or how long, if the pointer asked for other than as it grabbed it;
    * lets go, ends the action: a press alone writes nothing, and what others changed meanwhile stays. Nothing without
@@ -82,7 +134,10 @@ export interface ClipHolds {
 
 export const ClipHolds = Context.Service<ClipHolds>('ClipHolds')
 
-/** Holds clips over the view, one at a time on the page, moving or resizing them through the operations once let go. */
+/**
+ * Holds clips over the view, by the pointer or the keys, one at a time on the page, moving or resizing them through the
+ * operations once let go.
+ */
 export const clipHoldsOf = Effect.fnUntraced(function* (ops: DomainOps, view: ProjectView, project: ProjectAtoms) {
   const registry = yield* AtomRegistry.AtomRegistry
   const held = MutableRef.make(Option.none<Holding>())
@@ -110,32 +165,57 @@ export const clipHoldsOf = Effect.fnUntraced(function* (ops: DomainOps, view: Pr
       })
     )
   const mine = (owner: Owner) => (holding: Holding) => holding.owner === owner
+  /**
+   * Chooses the clip and holds it for `owner` by what, where the document has it, grabbed by the pointer `at` there, if
+   * it was: an action until let go. A clip not live is chosen alone.
+   */
+  const take = (owner: Owner, clip: Id, by: HeldBy, at: Option.Option<SheetPoint>) => {
+    view.chooseClip(Option.some(clip))
+    Option.map(registry.get(project.arrangementClip(clip)), ({ track, tick, length }) => {
+      const first: HeldTo = by === 'whole' ? { by, track, tick } : { by, end: tick + length }
+      const grabbed = Option.map(at, (grab): Grabbed => ({ by, from: tick, length, grab }))
+      MutableRef.set(held, Option.some({ owner, clip, grabbed, first, to: first, end: ops.begin() }))
+      view.holdClip(Option.some({ clip, to: first }))
+    })
+  }
+  /** The clip `holding` holds goes where `to` asks. */
+  const holdTo = (holding: Holding, to: HeldTo) => {
+    MutableRef.set(held, Option.some({ ...holding, to }))
+    view.holdClip(Option.some({ clip: holding.clip, to }))
+  }
   const holdOf = (owner: Owner): ClipHold => ({
     grab: (clip, by, at) =>
       Effect.andThen(
         release(() => !owner.gone, written),
         Effect.sync(() => {
-          if (owner.gone) return
-          view.chooseClip(Option.some(clip))
-          Option.map(registry.get(project.arrangementClip(clip)), ({ track, tick, length }) => {
-            const first: HeldTo = by === 'whole' ? { by, track, tick } : { by, end: tick + length }
-            MutableRef.set(
-              held,
-              Option.some({ owner, clip, by, from: tick, length, grab: at, first, to: first, end: ops.begin() })
-            )
-            view.holdClip(Option.some({ clip, to: first }))
-          })
+          if (!owner.gone) take(owner, clip, by, Option.some(at))
         })
       ),
     drag: (at) =>
       Effect.sync(() =>
         Option.map(Option.filter(MutableRef.get(held), mine(owner)), (holding) =>
-          Option.map(heldAt(registry.get(project.trackIds), holding, at), (to) => {
-            MutableRef.set(held, Option.some({ ...holding, to }))
-            view.holdClip(Option.some({ clip: holding.clip, to }))
-          })
+          Option.map(
+            Option.flatMap(holding.grabbed, (grabbed) => heldAt(registry.get(project.trackIds), grabbed, at)),
+            (to) => holdTo(holding, to)
+          )
         )
       ),
+    nudge: (clip, nudge) => {
+      const so = (holding: Holding) => mine(owner)(holding) && holding.clip === clip && holding.first.by === nudge.by
+      return Effect.andThen(
+        release((holding) => !owner.gone && !so(holding), written),
+        Effect.sync(() => {
+          if (owner.gone) return
+          if (!Option.exists(MutableRef.get(held), so)) take(owner, clip, nudge.by, Option.none())
+          Option.map(Option.filter(MutableRef.get(held), so), (holding) =>
+            Option.map(
+              Option.filter(registry.get(view.heldClip), (shown) => shown.clip === clip),
+              (shown) => holdTo(holding, nudgedTo(registry.get(project.trackIds), shown, nudge))
+            )
+          )
+        })
+      )
+    },
     letGo: release(mine(owner), written)
   })
   const hold = Effect.map(

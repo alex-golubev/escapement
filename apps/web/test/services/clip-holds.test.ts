@@ -16,9 +16,9 @@ import {
 } from '@escapement/model'
 import { Context, Effect, Exit, Option, Scope } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
-import { ClipHolds, type Grabbed, heldAt } from '../../src/services/clip-holds'
+import { ClipHolds, type Grabbed, heldAt, nudgedTo } from '../../src/services/clip-holds'
 import { DomainOps } from '../../src/services/domain-ops'
-import { type HeldTo, heldOver, ProjectView } from '../../src/services/project-view'
+import { type HeldClip, type HeldTo, heldOver, ProjectView } from '../../src/services/project-view'
 import { ProjectSession } from '../../src/services/session'
 import { sessionCore } from '../core'
 
@@ -54,6 +54,46 @@ describe('heldAt', () => {
     )
     // An end off a beat, from the nearest.
     expect(at(2.5, 1.75, { ...end, length: barTicks + beat / 3 })).toEqual(ending(2 * barTicks + beat))
+  })
+})
+
+describe('nudgedTo', () => {
+  const [a, b, c, clip] = [Id('a'), Id('b'), Id('c'), Id('clip')]
+  const beat = ticksPerQuarter
+  /** Shown held whole on `b`, a bar long from the second bar. */
+  const shown: HeldClip = { clip, by: 'whole', track: b, tick: Tick(barTicks), length: barTicks }
+  const nudge = (way: 'left' | 'right' | 'up' | 'down', from = shown) => nudgedTo([a, b, c], from, { by: 'whole', way })
+  const ending = (way: 'left' | 'right', from = shown) => nudgedTo([a, b, c], from, { by: 'end', way })
+
+  it('whole, a beat either way, on a beat, not before the start; the end of time is kept as it is shown', () => {
+    expect([nudge('left'), nudge('right'), nudge('left', { ...shown, tick: Tick(0) })]).toEqual([
+      { by: 'whole', track: b, tick: barTicks - beat },
+      { by: 'whole', track: b, tick: barTicks + beat },
+      { by: 'whole', track: b, tick: 0 }
+    ])
+    // Off a beat, from the nearest, as the pointer takes it.
+    expect(nudge('right', { ...shown, tick: Tick(barTicks + beat / 3) })).toEqual({
+      by: 'whole',
+      track: b,
+      tick: barTicks + beat
+    })
+  })
+
+  it('whole, onto the track above or below, where it starts; past the first or the last, on its own', () => {
+    const at = (track: Id) => ({ ...shown, track })
+    expect([nudge('up'), nudge('down'), nudge('up', at(a)), nudge('down', at(c))]).toEqual(
+      [a, c, a, c].map((track) => ({ by: 'whole', track, tick: barTicks }))
+    )
+    // A track gone: where it is.
+    expect(nudge('down', at(Id('gone')))).toEqual({ by: 'whole', track: Id('gone'), tick: barTicks })
+  })
+
+  it('by its end, the end a beat either way, on a beat', () => {
+    expect([ending('left'), ending('right'), ending('right', { ...shown, length: barTicks + beat / 3 })]).toEqual([
+      { by: 'end', end: 2 * barTicks - beat },
+      { by: 'end', end: 2 * barTicks + beat },
+      { by: 'end', end: 2 * barTicks + beat }
+    ])
   })
 })
 
@@ -312,6 +352,78 @@ describe('a clip hold', () => {
         yield* hold.letGo
         // Only the name is left to undo: nothing was written.
         expect([canUndo(), ops.undo(), canUndo()]).toEqual([true, true, false])
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    'a key holds the clip as a grab does, and takes it a step from where it is held each time, the document as it was; let go, it is written there, one step',
+    () =>
+      Effect.gen(function* () {
+        const { core, ops, bass, keys, first, second, placed, held, chosen, canUndo } = yield* holding
+        const hold = yield* Context.get(core, ClipHolds).hold
+        const before = placed()
+        yield* hold.nudge(first, { by: 'whole', way: 'right' })
+        expect([chosen(), held(), canUndo(), ops.undo(), placed()]).toEqual([
+          Option.some(first),
+          Option.some({ clip: first, by: 'whole', track: bass, tick: ticksPerQuarter, length: barTicks }),
+          false,
+          false,
+          before
+        ])
+        // Back past the start and on again: it goes at once. Then down onto Keys, past it, and a pointer's drag.
+        yield* hold.nudge(first, { by: 'whole', way: 'left' })
+        yield* hold.nudge(first, { by: 'whole', way: 'left' })
+        yield* hold.nudge(first, { by: 'whole', way: 'right' })
+        yield* hold.nudge(first, { by: 'whole', way: 'down' })
+        yield* hold.nudge(first, { by: 'whole', way: 'down' })
+        yield* hold.drag({ row: 0.5, bar: 3.5 })
+        expect(held()).toEqual(
+          Option.some({ clip: first, by: 'whole', track: keys, tick: ticksPerQuarter, length: barTicks })
+        )
+        yield* hold.letGo
+        expect([held(), placed()]).toEqual([
+          Option.none(),
+          [
+            { id: first, track: keys, tick: ticksPerQuarter },
+            { id: second, track: bass, tick: 2 * barTicks }
+          ]
+        ])
+        expect([ops.undo(), placed()]).toEqual([true, before])
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    'a key by the end lets go of the clip held whole first, written, and holds it by its end; a key on another clip lets go of this one; one back where it was writes nothing',
+    () =>
+      Effect.gen(function* () {
+        const { core, ops, bass, first, second, placed, held, lengthOf, canUndo } = yield* holding
+        const hold = yield* Context.get(core, ClipHolds).hold
+        yield* hold.nudge(first, { by: 'whole', way: 'right' })
+        yield* hold.nudge(first, { by: 'end', way: 'right' })
+        expect([placed()[0], held()]).toEqual([
+          { id: first, track: bass, tick: ticksPerQuarter },
+          Option.some({
+            clip: first,
+            by: 'end',
+            track: bass,
+            tick: ticksPerQuarter,
+            length: barTicks + ticksPerQuarter
+          })
+        ])
+        yield* hold.nudge(second, { by: 'end', way: 'left' })
+        expect([lengthOf(first), held()]).toEqual([
+          Option.some(barTicks + ticksPerQuarter),
+          Option.some({ clip: second, by: 'end', track: bass, tick: 2 * barTicks, length: barTicks - ticksPerQuarter })
+        ])
+        yield* hold.nudge(second, { by: 'end', way: 'right' })
+        yield* hold.letGo
+        expect(lengthOf(second)).toEqual(Option.some(barTicks))
+        // The move and the length: the name is left.
+        expect([ops.undo(), ops.undo(), canUndo()]).toEqual([true, true, true])
+        expect([placed()[0], lengthOf(first)]).toEqual([{ id: first, track: bass, tick: 0 }, Option.some(barTicks)])
+        // A clip not live is chosen, not held.
+        yield* hold.nudge(Id('nobody'), { by: 'whole', way: 'right' })
+        expect(held()).toEqual(Option.none())
       }).pipe(Effect.scoped)
   )
 

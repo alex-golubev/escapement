@@ -676,6 +676,60 @@ describe('the Arrangement', () => {
       }).pipe(Effect.scoped)
   )
 
+  it.live(
+    'Alt and an arrow holds the chosen clip and moves it a beat, or onto the track below, the line and a screen reader telling where, undo waiting; let go, it is there, a key held with its repeats one step of undo; with Shift, its end',
+    () =>
+      Effect.gen(function* () {
+        const core = yield* sessionCore((doc, by) => {
+          const [bass, keys] = [addTrack(doc, by), addTrack(doc, by)].map(Option.getOrThrow)
+          renameTrack(doc, by, bass, 'Bass')
+          renameTrack(doc, by, keys, 'Keys')
+          addClip(doc, by, { track: bass, tick: Tick(barTicks) })
+        })
+        const { lanes, clickClip, lanesOf, region } = yield* drawn(core)
+        const ats = () => lanes().map(({ clips }) => clips.map(({ at, length }) => `${at}+${length}`))
+        const key = (type: 'keydown' | 'keyup', key: string, init: KeyboardEventInit = {}) =>
+          lanesOf()?.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true, ...init }))
+        const told = () => [
+          lanesOf()?.getAttribute('data-hint') ?? undefined,
+          region()?.querySelector('[role="status"]')?.textContent
+        ]
+        const ops = Context.get(core, DomainOps)
+        const registry = Context.get(core, AtomRegistry.AtomRegistry)
+        yield* until(() => lanes().length === 2)
+        clickClip(0, '1')
+        yield* until(() => lanesOf()?.hasAttribute('aria-activedescendant') === true)
+        // Held down: a beat on, and two more as it repeats; then onto Keys.
+        key('keydown', 'ArrowRight', { altKey: true })
+        yield* until(() => told()[0] === 'To 02.02.00 on Bass')
+        expect([told(), registry.get(ops.canUndo)]).toEqual([['To 02.02.00 on Bass', ''], false])
+        key('keydown', 'ArrowRight', { altKey: true, repeat: true })
+        key('keydown', 'ArrowRight', { altKey: true, repeat: true })
+        key('keydown', 'ArrowDown', { altKey: true })
+        yield* until(() => told()[0] === 'To 02.04.00 on Keys')
+        expect(ats()).toEqual([[], ['1.75+1']])
+        key('keyup', 'ArrowDown')
+        yield* until(() => told()[0] === undefined)
+        expect([ats(), told()[1], registry.get(ops.canUndo)]).toEqual([[[], ['1.75+1']], 'To 02.04.00 on Keys', true])
+        expect(ops.undo()).toBe(true)
+        yield* until(() => ats()[0].length === 1)
+        expect([ats(), registry.get(ops.canUndo)]).toEqual([[['1+1'], []], false])
+        // By its end, let go with Shift.
+        key('keydown', 'ArrowRight', { altKey: true, shiftKey: true })
+        yield* until(() => told()[0] === 'Length: 1 bar 1 beat, to 03.02.00')
+        key('keyup', 'Shift')
+        yield* until(() => told()[0] === undefined)
+        expect([ats(), told()[1]]).toEqual([[['1+1.25'], []], 'Length: 1 bar 1 beat, to 03.02.00'])
+        // There and back: the same place, heard again, anew.
+        const heard = region()?.querySelector('[role="status"] > *')
+        key('keydown', 'ArrowRight', { altKey: true, shiftKey: true })
+        key('keydown', 'ArrowLeft', { altKey: true, shiftKey: true })
+        key('keyup', 'ArrowLeft')
+        yield* until(() => region()?.querySelector('[role="status"] > *') !== heard)
+        expect([ats(), told()[1]]).toEqual([[['1+1.25'], []], 'Length: 1 bar 1 beat, to 03.02.00'])
+      }).pipe(Effect.scoped)
+  )
+
   it.live("a track's pan and volume as heard: what a control turning them plays, then the project's again", () =>
     Effect.gen(function* () {
       const core = yield* sessionCore((doc, by) => void addTrack(doc, by))
@@ -903,7 +957,9 @@ const sheetDrawn = ({
         sight: { rows: { from: 2, to: Option.some(4) }, bars: drawnBars, reach },
         focused,
         sought: Option.none(),
-        steps: 0
+        steps: 0,
+        keysHold: false,
+        told: { text: '', count: 0 }
       })
       .expectMount(
         SheetScroll({ place, seek: Option.none() }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event })))
@@ -1123,6 +1179,90 @@ describe('the sheet', () => {
           .expectExact(HoldClip.make({ step: grab }))
           .resolve(HoldClip, Component.noop)
           .expectMount(scroll(Option.none()))
+      }).pipe(Effect.scoped)
+  )
+})
+
+describe('the keys holding a clip', () => {
+  it.effect(
+    "Alt and an arrow holds the chosen clip a step on; the sheet seeks where it goes, its last beat by its end, its lane drawn out of sight too; the line tells where, the pointer's cursor left be; a screen reader hears where it is let go; with none chosen, nothing",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ArrangementNoDeps, {})
+        const place = { down: 1.5, across: 20 }
+        const scroll = (seek: Option.Option<Seek>) =>
+          SheetScroll({ place, seek }).pipe(Mount.map((event) => ArrangementMessage.Scrolled({ event })))
+        const clip = Id('clip')
+        // On the fifth track, a beat into the third bar, a bar long.
+        const chosen = { clip, track: Id('track-4'), tick: 2 * barTicks + ticksPerQuarter, length: barTicks }
+        const down = { by: 'whole', way: 'down' } as const
+        const longer = { by: 'end', way: 'right' } as const
+        /** What the lanes tell the pointer and the keys, how they hold it, and the status a screen reader hears. */
+        const told = () => {
+          const lanes = Locator.get(s.root, Locator.className('lanes')).attrs
+          return [
+            lanes?.['data-hint'],
+            lanes?.['data-keys-hint'],
+            lanes?.['data-held'],
+            Locator.textOf(Locator.get(s.root, Locator.className('arrangement__told')))
+          ]
+        }
+        const drawnLanes = () => Scene.children(s.view, Lane).map(({ key }) => key)
+        s.shared(TrackIdsShared, ids(6))
+          .shared(ScrolledToShared, place)
+          .shared(EndShared, 4)
+          .shared(ChosenClipShared, Option.none())
+          .shared(HeldShared, Option.none())
+          .shared(HasClipsShared, true)
+          .expectMount(scroll(Option.none()))
+          .expectMount(HeadFocus().pipe(Mount.map((focused) => ArrangementMessage.Focused({ focused }))))
+          .expectMount(LaneInput().pipe(Mount.map((event) => ArrangementMessage.Pointed({ event }))))
+          .expectMount(DrawPlayhead())
+          .mounted(LaneInput, LaneEvent.Nudged({ nudge: down }))
+          .expectNone()
+          .shared(ChosenClipShared, Option.some(chosen))
+          .expectMount(scroll(Option.none()))
+          .mounted(LaneInput, LaneEvent.Nudged({ nudge: down }))
+          .expectExact(HoldClip.make({ step: HoldStep.Nudge({ clip, nudge: down }) }))
+          .expectMount(scroll(Option.none()))
+          .shared(
+            HeldShared,
+            Option.some({ clip, by: 'whole', track: Id('track-5'), name: 'Keys', tick: chosen.tick, length: barTicks })
+          )
+          .expectMount(scroll(Option.none()))
+          .resolve(HoldClip, ArrangementMessage.Sought({ clip: Option.some(clip) }))
+          .expectMount(scroll(Option.some({ clip, row: 5, from: 2.25, to: 3.25, step: 1 })))
+        expect([drawnLanes(), told()]).toEqual([
+          ['track-4', 'track-5'],
+          ['To 03.02.00 on Keys', 'To 03.02.00 on Keys', undefined, '']
+        ])
+        s.mounted(LaneInput, LaneEvent.Nudged({ nudge: longer }))
+          .expectExact(HoldClip.make({ step: HoldStep.Nudge({ clip, nudge: longer }) }))
+          .shared(
+            HeldShared,
+            Option.some({
+              clip,
+              by: 'end',
+              track: Id('track-4'),
+              name: 'Bass',
+              tick: chosen.tick,
+              length: barTicks + ticksPerQuarter
+            })
+          )
+          .expectMount(scroll(Option.some({ clip, row: 4, from: 3.25, to: 3.5, step: 1 })))
+          .resolve(HoldClip, ArrangementMessage.Sought({ clip: Option.some(clip) }))
+          // Its last beat: the end in sight.
+          .expectMount(scroll(Option.some({ clip, row: 4, from: 3.25, to: 3.5, step: 2 })))
+        const length = 'Length: 1 bar 1 beat, to 04.03.00'
+        expect([drawnLanes(), told()]).toEqual([['track-4'], [length, length, undefined, '']])
+        s.mounted(LaneInput, LaneEvent.LetGo())
+          .expectExact(HoldClip.make({ step: HoldStep.LetGo() }))
+          .expectMount(scroll(Option.some({ clip, row: 4, from: 3.25, to: 3.5, step: 2 })))
+          .resolve(HoldClip, Component.noop)
+          .shared(HeldShared, Option.none())
+          .expectMount(scroll(Option.some({ clip, row: 4, from: 2.25, to: 3.25, step: 2 })))
+        // Let go: the lanes tell what they did before, the reader hears where it went.
+        expect(told()).toEqual([undefined, expect.stringMatching(/^Clips: /), undefined, length])
       }).pipe(Effect.scoped)
   )
 })

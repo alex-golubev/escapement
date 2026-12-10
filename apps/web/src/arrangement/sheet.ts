@@ -2,7 +2,7 @@ import { Id, storedId } from '@escapement/model'
 import { Effect, Equivalence, MutableRef, Option, Queue, Record, Schema, Stream } from 'effect'
 import { Mount, UiSchema } from 'effect/ui'
 import { holdPointer, listen } from '../components/events'
-import { SheetPoint } from '../services/clip-holds'
+import { Nudge, SheetPoint } from '../services/clip-holds'
 import { ClipStep } from '../services/clip-steps'
 import { HeldBy } from '../services/project-view'
 
@@ -469,7 +469,12 @@ export const LaneEvent = UiSchema.TaggedEnum({
   Grabbed: { clip: storedId, by: HeldBy, at: SheetPoint },
   /** The pointer holding a clip `at` where on the sheet, as it moves or the sheet scrolls under it. */
   Dragged: { at: SheetPoint },
-  /** The clip let go. */
+  /**
+   * Alt with an arrow, or with Shift and ← or →, a clip chosen: it held by the keys and moved a step that way, or its
+   * end. Held until that key, Alt or Shift is let go, the lanes lose the focus, or a press elsewhere comes.
+   */
+  Nudged: { nudge: Nudge },
+  /** The clip let go, by the pointer or the keys. */
   LetGo: {},
   /** A double click on an empty place of a lane: where it asks for a clip. */
   DoubleClickedLane: { spot: LaneSpot },
@@ -492,34 +497,58 @@ const arrowSteps: Record.ReadonlyRecord<string, ClipStep> = {
   ArrowDown: 'down'
 }
 
-/** What the other keys on the lanes tell. */
+const nudged = (nudge: Nudge) => LaneEvent.Nudged({ nudge })
+
+/** What the other keys on the lanes tell, by the key and those held with it. */
 const keyEvents: Record.ReadonlyRecord<string, LaneEvent> = {
   Enter: LaneEvent.Opened(),
   Delete: LaneEvent.Erased(),
-  Backspace: LaneEvent.Erased()
+  Backspace: LaneEvent.Erased(),
+  'Alt+ArrowLeft': nudged({ by: 'whole', way: 'left' }),
+  'Alt+ArrowRight': nudged({ by: 'whole', way: 'right' }),
+  'Alt+ArrowUp': nudged({ by: 'whole', way: 'up' }),
+  'Alt+ArrowDown': nudged({ by: 'whole', way: 'down' }),
+  'Alt+Shift+ArrowLeft': nudged({ by: 'end', way: 'left' }),
+  'Alt+Shift+ArrowRight': nudged({ by: 'end', way: 'right' })
 }
 
+/** The keys held with another, as a chord names them, in its order. */
+const modifiers = [
+  ['Ctrl', 'ctrlKey'],
+  ['Alt', 'altKey'],
+  ['Shift', 'shiftKey'],
+  ['Cmd', 'metaKey']
+] as const
+
+/** A key and those held with it: `Alt+Shift+ArrowLeft`. */
+const chordOf = (press: KeyboardEvent) =>
+  [...modifiers.flatMap(([name, held]) => (press[held] ? [name] : [])), press.key].join('+')
+
 /**
- * What a key on the lanes tells, with none of Shift, Alt, Ctrl or Cmd held: an arrow, a step from what is `seen` now;
- * Enter, the notes; Delete or Backspace, the erase. They come in their order with the pointer's: a key never goes before
- * the press that chose the clip it acts on.
+ * What a key on the lanes tells: an arrow alone, a step from what is `seen` now; Enter, the notes; Delete or Backspace,
+ * the erase; with Alt, a nudge. They come in their order with the pointer's: a key never goes before the press that
+ * chose the clip it acts on.
  */
-const keyed = (press: KeyboardEvent, seen: () => Option.Option<InSight>) =>
-  Option.filter(
-    Option.orElse(
-      Option.map(Record.get(arrowSteps, press.key), (step) => LaneEvent.Stepped({ step, seen: seen() })),
-      () => Record.get(keyEvents, press.key)
-    ),
-    () => !(press.shiftKey || press.altKey || press.ctrlKey || press.metaKey)
+const keyed = (press: KeyboardEvent, seen: () => Option.Option<InSight>) => {
+  const chord = chordOf(press)
+  return Option.orElse(
+    Option.map(Record.get(arrowSteps, chord), (step) => LaneEvent.Stepped({ step, seen: seen() })),
+    () => Record.get(keyEvents, chord)
   )
+}
+
+/** The keys whose release lets go of a clip the keys hold. */
+const holdingKeys: ReadonlySet<string> = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Alt', 'Shift'])
 
 /**
  * The presses, drags, double clicks and keys on the lanes in `lanes`: the lanes hold the pointer that grabs a clip, so a
- * clip drawn on another lane, or a lane scrolled away, doesn't take it. One clip at a time: while one is held, other
- * presses and the keys do nothing. A double click is on what it is on: an empty place of a lane, or a clip; on the lanes
- * themselves, on the clip its last press grabbed, if it did, as a pointer the lanes hold clicks them, not the clip. The
- * focus come by the keys from another element steps to where the choice is, or to the clip in sight nearest its top
- * left; the focus the window gives back steps nowhere. A step tells what of the sheet is in sight as the key comes.
+ * clip drawn on another lane, or a lane scrolled away, doesn't take it. One clip at a time, held by the pointer or the
+ * keys: while the pointer holds one, other presses and the keys do nothing; while the keys do, the pointer on the lanes
+ * and the other keys do nothing, and once they let go of it, an arrow held repeats nothing until pressed anew. A double
+ * click is on what it is on: an empty place of a lane, or a clip; on the lanes themselves, on
+ * the clip its last press grabbed, if it did, as a pointer the lanes hold clicks them, not the clip. The focus come by
+ * the keys from another element steps to where the choice is, or to the clip in sight nearest its top left; the focus
+ * the window gives back steps nowhere. A step tells what of the sheet is in sight as the key comes.
  */
 export const laneInputIn = (lanes: HTMLElement) =>
   Stream.callback<LaneEvent>((queue) => {
@@ -527,9 +556,29 @@ export const laneInputIn = (lanes: HTMLElement) =>
     const seen = () =>
       Option.flatMap(Option.fromNullishOr(lanes.closest<HTMLElement>('.arrangement__scroller')), inSightOf)
     const held = MutableRef.make(Option.none<Hold>())
+    /** Whether the keys hold a clip: from a nudge until it is let go. */
+    const keysHold = MutableRef.make(false)
+    /** Whether the keys let go of a clip since the last key pressed anew: an arrow's repeats are still of that hold. */
+    const spent = MutableRef.make(false)
     /** The last press of the main button, by any pointer, with the clip it grabbed; none if it grabbed none. */
     const grabbed = MutableRef.make(Option.none<{ readonly press: PointerEvent; readonly clip: Id }>())
-    const free = () => Option.isNone(MutableRef.get(held))
+    const free = () => Option.isNone(MutableRef.get(held)) && !MutableRef.get(keysHold)
+    /**
+     * Whether the lanes tell what a key does: none repeating after the keys let go; a nudge with a clip chosen, unless
+     * the pointer holds one; another key unless anything does.
+     */
+    const heard = (event: LaneEvent) =>
+      !MutableRef.get(spent) &&
+      (event._tag === 'Nudged'
+        ? Option.isNone(MutableRef.get(held)) && lanes.hasAttribute('aria-activedescendant')
+        : free())
+    const keysLetGo = () => {
+      if (MutableRef.get(keysHold)) {
+        MutableRef.set(keysHold, false)
+        MutableRef.set(spent, true)
+        offer(LaneEvent.LetGo())
+      }
+    }
     const grabOf = ({ target }: PointerEvent) =>
       Option.zipWith(clipAt(target), laneLengthsOf(lanes), (clip, lengths) => ({ ...clip, lengths }))
     /** Where on the sheet the pointer is, as the lanes stand now: scrolled, they stand elsewhere. */
@@ -569,11 +618,14 @@ export const laneInputIn = (lanes: HTMLElement) =>
       }),
       listen(lanes, 'dblclick', (click) =>
         Option.map(
-          Option.firstSomeOf([
-            Option.map(spotOf(click), (spot) => LaneEvent.DoubleClickedLane({ spot })),
-            Option.map(clipAt(click.target), ({ clip }) => LaneEvent.DoubleClickedClip({ clip })),
-            Option.map(MutableRef.get(grabbed), ({ clip }) => LaneEvent.DoubleClickedClip({ clip }))
-          ]),
+          Option.filter(
+            Option.firstSomeOf([
+              Option.map(spotOf(click), (spot) => LaneEvent.DoubleClickedLane({ spot })),
+              Option.map(clipAt(click.target), ({ clip }) => LaneEvent.DoubleClickedClip({ clip })),
+              Option.map(MutableRef.get(grabbed), ({ clip }) => LaneEvent.DoubleClickedClip({ clip }))
+            ]),
+            () => !MutableRef.get(keysHold)
+          ),
           offer
         )
       ),
@@ -581,8 +633,26 @@ export const laneInputIn = (lanes: HTMLElement) =>
       listen(lanes, 'keydown', (press) =>
         Option.map(keyed(press, seen), (event) => {
           press.preventDefault()
-          if (free()) offer(event)
+          MutableRef.update(spent, (spent) => spent && press.repeat)
+          if (heard(event)) {
+            MutableRef.update(keysHold, (holds) => holds || event._tag === 'Nudged')
+            offer(event)
+          }
         })
+      ),
+      listen(lanes, 'keyup', ({ key }) => {
+        if (holdingKeys.has(key)) keysLetGo()
+      }),
+      // Gone to another element or window, the focus takes the keys' release with it.
+      listen(lanes, 'blur', keysLetGo),
+      // A press elsewhere may edit: the clip the keys hold is let go first, so it is no step of undo with it.
+      listen(
+        lanes.ownerDocument.documentElement,
+        'pointerdown',
+        ({ target }) => {
+          if (!(target instanceof Node && lanes.contains(target))) keysLetGo()
+        },
+        { capture: true }
       ),
       listen(lanes, 'focus', ({ relatedTarget }) => {
         if (free() && relatedTarget !== null && lanes.matches(':focus-visible'))

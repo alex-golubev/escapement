@@ -1,4 +1,4 @@
-import { Tick } from '@escapement/engine-description'
+import { Tick, ticksPerQuarter } from '@escapement/engine-description'
 import { arrangementEnd, barBeats, barTicks, storedId } from '@escapement/model'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { Command, Component, Mount, UiSchema } from 'effect/ui'
@@ -10,7 +10,7 @@ import { frameMount, heardOf } from '../components/frames'
 import { Icon } from '../components/icons'
 import { logged } from '../components/logged'
 import { coreShared } from '../queries/core-shared'
-import { ClipHolds, SheetPoint } from '../services/clip-holds'
+import { ClipHolds, Nudge, SheetPoint } from '../services/clip-holds'
 import { ClipStep } from '../services/clip-steps'
 import { DomainOps } from '../services/domain-ops'
 import { HeldBy, ProjectView } from '../services/project-view'
@@ -78,15 +78,29 @@ export const HasClipsShared = coreShared(
   (core, get) => get(core(ProjectSession).project.arrangementClips).length > 0
 )
 
-/** The clip held on the sheet: by what, and where it goes, onto which track by its name, from which tick, how long. */
-export const HeldShared = coreShared(
-  'Held',
-  Schema.Option(Schema.Struct({ by: HeldBy, track: Schema.String, tick: Schema.Int, length: Schema.Int })),
-  (core, get) =>
-    Option.flatMap(get(core(ProjectView).heldClip), ({ by, track, tick, length }) =>
-      Option.map(get(core(ProjectSession).project.track(track)), ({ name }) => ({ by, track: name, tick, length }))
-    )
+/** A clip held on the sheet: which, by what, and where it goes, onto which track, named so, from which tick, how long. */
+export const Held = Schema.Struct({
+  clip: storedId,
+  by: HeldBy,
+  track: storedId,
+  name: Schema.String,
+  tick: Schema.Int,
+  length: Schema.Int
+})
+export type Held = typeof Held.Type
+
+/** The clip held on the sheet, if one is. */
+export const HeldShared = coreShared('Held', Schema.Option(Held), (core, get) =>
+  Option.flatMap(get(core(ProjectView).heldClip), ({ clip, by, track, tick, length }) =>
+    Option.map(get(core(ProjectSession).project.track(track)), ({ name }) => ({ clip, by, track, name, tick, length }))
+  )
 )
+
+/** Where a clip held goes, or how long it gets: as the hint line tells it, and a screen reader as a key moves it. */
+export const heldText = ({ by, name, tick, length }: Held) =>
+  by === 'whole'
+    ? `To ${beatText(tick)} on ${name}`
+    : `Length: ${lengthText(tick, length)}, to ${beatText(tick + length)}`
 
 /** How far the Arrangement is scrolled, down in tracks and across in bars. */
 export const ScrolledToShared = coreShared('ScrolledTo', Place, (core, get) => {
@@ -180,38 +194,6 @@ export class OpenClip extends Command.Service<OpenClip>()('arrangement/OpenClip'
   )
 }
 
-/** A step of a clip's hold, as its `ClipHold` takes it. */
-export const HoldStep = UiSchema.TaggedEnum({
-  Grab: { clip: storedId, by: HeldBy, at: SheetPoint },
-  Drag: { at: SheetPoint },
-  LetGo: {}
-})
-export type HoldStep = typeof HoldStep.Type
-
-/**
- * A clip held on the sheet, step by step in the order they came: a release never goes before the move it ends with.
- * Each Arrangement its own hold, let go of as it goes.
- */
-export class HoldClip extends Command.Service<HoldClip>()('arrangement/HoldClip', {
-  args: { step: HoldStep },
-  mode: 'queue'
-}) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      Effect.flatMap(ClipHolds, (holds) => holds.hold),
-      (hold) =>
-        ({ step }) =>
-          logged(
-            HoldStep.match(step, {
-              Grab: ({ clip, by, at }) => hold.grab(clip, by, at),
-              Drag: ({ at }) => hold.drag(at),
-              LetGo: () => hold.letGo
-            })
-          )
-    )
-  )
-}
-
 /** Before the sheet tells what of it is in sight: no row, no bar. */
 const unseen: Sight = {
   rows: { from: 0, to: Option.some(0) },
@@ -224,9 +206,46 @@ export const ArrangementMessage = UiSchema.TaggedEnum({
   Pointed: { event: LaneEvent },
   Scrolled: { event: SheetEvent },
   Focused: { focused: Schema.Option(Holder) },
-  /** The clip a key chose, if one is chosen: the sheet scrolls to it. */
+  /** The clip a key chose or moved, if one is chosen: the sheet scrolls to it, or to where it goes held. */
   Sought: { clip: Schema.Option(storedId) }
 })
+
+/** A step of a clip's hold, as its `ClipHold` takes it. */
+export const HoldStep = UiSchema.TaggedEnum({
+  Grab: { clip: storedId, by: HeldBy, at: SheetPoint },
+  Drag: { at: SheetPoint },
+  Nudge: { clip: storedId, nudge: Nudge },
+  LetGo: {}
+})
+export type HoldStep = typeof HoldStep.Type
+
+/**
+ * A clip held on the sheet, step by step in the order they came: a release never goes before the move it ends with.
+ * Each Arrangement its own hold, let go of as it goes. A nudge tells it sought the clip.
+ */
+export class HoldClip extends Command.Service<HoldClip>()('arrangement/HoldClip', {
+  args: { step: HoldStep },
+  success: Schema.Union([ArrangementMessage, Component.Noop]),
+  mode: 'queue'
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Effect.flatMap(ClipHolds, (holds) => holds.hold),
+      (hold) =>
+        ({ step }) =>
+          HoldStep.match(step, {
+            Grab: ({ clip, by, at }) => Effect.as(hold.grab(clip, by, at), Component.noop),
+            Drag: ({ at }) => Effect.as(hold.drag(at), Component.noop),
+            Nudge: ({ clip, nudge }) =>
+              Effect.as(hold.nudge(clip, nudge), ArrangementMessage.Sought({ clip: Option.some(clip) })),
+            LetGo: () => Effect.as(hold.letGo, Component.noop)
+          }).pipe(
+            // Failed, logged: nothing to tell.
+            Effect.catchCause((cause) => Effect.as(Effect.logError(cause), Component.noop))
+          )
+    )
+  )
+}
 
 /**
  * The clip a key chooses, a step from the one chosen; with none chosen, the one in sight nearest its top left. It tells
@@ -261,7 +280,8 @@ export class StepClip extends Command.Service<StepClip>()('arrangement/StepClip'
 const placed = ({ down, across }: Place): InSight => ({ top: down, bottom: down, left: across, right: across })
 
 /** What the hint line tells of the clips the keys are on. */
-const keysHint = 'Clips: arrows go from clip to clip, Enter shows its notes in the panel, Delete erases it'
+const keysHint =
+  'Clips: arrows go from clip to clip, Alt+arrows move it, Alt+Shift+←/→ its end; Enter shows its notes in the panel, Delete erases it'
 
 /**
  * The tracks' heads on the left, a row each, + Track under them; their lanes with their clips, the bars along the ruler
@@ -269,22 +289,27 @@ const keysHint = 'Clips: arrows go from clip to clip, Enter shows its notes in t
  * chosen; a press on a clip chooses it, and dragged, it goes by beats onto the track under the pointer, or by its end,
  * its end goes by beats, the hint line telling where; a double click on one shows its notes in the panel. The lanes are
  * a list of clips to a screen reader, one stop of Tab, which a press on them gives them too, the chosen clip the one it
- * is on: the arrows go from clip to clip, Enter shows the notes, Delete or Backspace erases it. The lanes scroll down
- * under the ruler and across under the heads, as far as the view keeps, to `roomBars` past the arrangement's end, and
- * to a clip a key chooses. Only the rows in sight are drawn, and three each way, and the head with the focus wherever
- * it is, and those by it, and the lane of the chosen clip; of their bars, only the pieces in sight, and one each way.
+ * is on: the arrows go from clip to clip, Enter shows the notes, Delete or Backspace erases it; Alt and an arrow hold
+ * it and move it as a drag does, onto the track above or below, and with Shift too, its end, the hint line telling
+ * where, and a screen reader where they let it go. The lanes scroll down under the ruler and across under the heads, as far as the view
+ * keeps, to `roomBars` past the arrangement's end, and to a clip a key chooses or moves, or its end. Only the rows in
+ * sight are drawn, and three each way, and the head with the focus wherever it is, and those by it, and the lanes of
+ * the chosen clip and of the one held; of their bars, only the pieces in sight, and one each way.
  */
 export const ArrangementNoDeps = Html.component({
   name: 'Arrangement',
   /**
-   * What of the sheet is in sight; the head with the focus; the clip the keys chose last, until a press of the pointer,
-   * the sheet scrolling to it; and the steps they took, each scrolling anew.
+   * What of the sheet is in sight; the head with the focus; the clip the keys chose or moved last, until a press of the
+   * pointer, the sheet scrolling to it; the steps they took, each scrolling anew; whether the keys hold the clip held;
+   * and where they let one go last, as a screen reader heard it, each time anew.
    */
   model: Schema.Struct({
     sight: Sight,
     focused: Schema.Option(Holder),
     sought: Schema.Option(storedId),
-    steps: Schema.Int
+    steps: Schema.Int,
+    keysHold: Schema.Boolean,
+    told: Schema.Struct({ text: Schema.String, count: Schema.Int })
   }),
   message: ArrangementMessage,
   reads: {
@@ -296,7 +321,14 @@ export const ArrangementNoDeps = Html.component({
     anyClips: HasClipsShared
   }
 }).make({
-  init: () => ({ sight: unseen, focused: Option.none(), sought: Option.none(), steps: 0 }),
+  init: () => ({
+    sight: unseen,
+    focused: Option.none(),
+    sought: Option.none(),
+    steps: 0,
+    keysHold: false,
+    told: { text: '', count: 0 }
+  }),
   update: {
     ClickedAddTrack: ($) => $.run(AddTrack.make()),
     Pointed: ($, { event }) =>
@@ -305,11 +337,27 @@ export const ArrangementNoDeps = Html.component({
         Grabbed: ({ clip, by, at }) =>
           $.evolve({ sought: Option.none() }).run(HoldClip.make({ step: HoldStep.Grab({ clip, by, at }) })),
         Dragged: ({ at }) => $.run(HoldClip.make({ step: HoldStep.Drag({ at }) })),
-        LetGo: () => $.run(HoldClip.make({ step: HoldStep.LetGo() })),
+        LetGo: () =>
+          $.evolve({
+            keysHold: false,
+            told: Option.getOrElse(
+              Option.map(
+                Option.filter($.reads.held, () => $.model.keysHold),
+                (held) => ({ text: heldText(held), count: $.model.told.count + 1 })
+              ),
+              () => $.model.told
+            )
+          }).run(HoldClip.make({ step: HoldStep.LetGo() })),
         DoubleClickedLane: ({ spot }) => $.run(AddClip.make(spot)),
         DoubleClickedClip: ({ clip }) => $.run(OpenClip.make({ clip })),
         Stepped: ({ step, seen }) =>
           $.run(StepClip.make({ step, seen: Option.getOrElse(seen, () => placed($.reads.place)) })),
+        Nudged: ({ nudge }) =>
+          Option.match($.reads.chosen, {
+            onNone: () => $.model,
+            onSome: ({ clip }) =>
+              $.evolve({ keysHold: true }).run(HoldClip.make({ step: HoldStep.Nudge({ clip, nudge }) }))
+          }),
         Opened: () => $.run(...Option.toArray(Option.map($.reads.chosen, ({ clip }) => OpenClip.make({ clip })))),
         Erased: () => $.run(...Option.toArray(Option.map($.reads.chosen, ({ clip }) => EraseClip.make({ clip }))))
       }),
@@ -321,18 +369,31 @@ export const ArrangementNoDeps = Html.component({
     Focused: ($, { focused }) => $.evolve({ focused }),
     Sought: ($, { clip }) => $.evolve({ sought: clip, steps: $.model.steps + 1 })
   },
-  view: (h, { sight, focused, sought, steps }) => {
+  view: (h, { sight, focused, sought, steps, keysHold, told }) => {
     const { tracks, place, end, chosen, held, anyClips } = h.reads
     const { rows, bars } = sight
     const chosenRow = Option.map(chosen, ({ track }) => tracks.indexOf(track))
-    // Sought only once it is the one chosen: not the one before it as the step goes.
+    const heldRow = Option.map(held, ({ track }) => tracks.indexOf(track))
+    // Where the clip sought is: held, where it goes, its last beat if by its end; else where it is. Sought only once it is
+    // the one chosen: not the one before it as the step goes.
     const seek = Option.map(
-      Option.filter(chosen, ({ clip }) => Option.contains(sought, clip)),
-      ({ clip, track, tick, length }) => ({
+      Option.filter(
+        Option.orElse(
+          Option.map(held, ({ clip, by, track, tick, length }) => ({
+            clip,
+            track,
+            from: by === 'whole' ? tick : tick + length - ticksPerQuarter,
+            to: tick + length
+          })),
+          () => Option.map(chosen, ({ clip, track, tick, length }) => ({ clip, track, from: tick, to: tick + length }))
+        ),
+        ({ clip }) => Option.contains(sought, clip)
+      ),
+      ({ clip, track, from, to }) => ({
         clip,
         row: tracks.indexOf(track),
-        from: tick / barTicks,
-        to: (tick + length) / barTicks,
+        from: from / barTicks,
+        to: to / barTicks,
         step: steps
       })
     )
@@ -406,21 +467,20 @@ export const ArrangementNoDeps = Html.component({
                   // With no clip, out of the way of Tab; the focus it has stays as the last one is erased.
                   tabindex: anyClips ? '0' : '-1',
                   'aria-activedescendant': Option.getOrUndefined(Option.map(chosen, ({ clip }) => clipElementId(clip))),
-                  'data-held': Option.getOrUndefined(Option.map(held, ({ by }) => by)),
+                  // Held by the pointer: its cursor; the keys leave it be.
+                  'data-held': keysHold ? undefined : Option.getOrUndefined(Option.map(held, ({ by }) => by)),
                   // Holding a clip, they hold the pointer: what it is on, telling where the clip goes, or its end.
-                  'data-hint': Option.getOrUndefined(
-                    Option.map(held, ({ by, track, tick, length }) =>
-                      by === 'whole'
-                        ? `To ${beatText(tick)} on ${track}`
-                        : `Length: ${lengthText(tick, length)}, to ${beatText(tick + length)}`
-                    )
-                  ),
-                  'data-keys-hint': anyClips ? keysHint : undefined
+                  'data-hint': Option.getOrUndefined(Option.map(held, heldText)),
+                  // Held by the keys too: where it goes.
+                  'data-keys-hint': Option.match(held, {
+                    onSome: heldText,
+                    onNone: () => (anyClips ? keysHint : undefined)
+                  })
                 })
                 .onMount(LaneInput().pipe(Mount.map((event) => ArrangementMessage.Pointed({ event }))))
                 .children(
                   ...tracks.flatMap((track, row) =>
-                    within(rows, row) || Option.contains(chosenRow, row)
+                    within(rows, row) || Option.contains(chosenRow, row) || Option.contains(heldRow, row)
                       ? [Lane(h, { key: track, props: { track, row, bars } })]
                       : []
                   )
@@ -428,7 +488,12 @@ export const ArrangementNoDeps = Html.component({
               h.div.class('playhead').attr('aria-hidden', 'true').onMount(DrawPlayhead())
             )
           ),
-        tracks.length === 0 ? h.p.class('arrangement__none').children('No tracks yet: + Track adds one') : null
+        tracks.length === 0 ? h.p.class('arrangement__none').children('No tracks yet: + Track adds one') : null,
+        // Heard, not seen: anew each time, the same place too.
+        h.p
+          .class('arrangement__told')
+          .attr('role', 'status')
+          .children(h.span.key(String(told.count)).children(told.text))
       )
   }
 })
