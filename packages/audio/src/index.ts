@@ -1,1 +1,1 @@
-export { AudioEngine } from "./AudioEngine.ts"
+export { AudioEngine, AudioEngineLayer } from "./AudioEngine.ts"

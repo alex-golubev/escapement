@@ -1,4 +1,4 @@
-import { AudioEngine } from "@escapement/audio"
+import { AudioEngine, AudioEngineLayer } from "@escapement/audio"
 import { Effect, Layer, Schema } from "effect"
 import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -14,31 +14,31 @@ export const TransportMessage = UiSchema.TaggedEnum({
 })
 
 /** Completes when the engine is ready, since a command waits for its services. */
-export class LoadEngine extends Command.Service<LoadEngine>()("transport/LoadEngine", { success: TransportMessage }) {
-  static readonly layer = this.toLayer(
-    AudioEngine.useSync(() => () => Effect.succeed(TransportMessage.SucceededLoadEngine()))
-  )
-}
+export class LoadEngine extends Command.Service<LoadEngine>()("transport/LoadEngine", { success: TransportMessage }) {}
+
+export const LoadEngineLayer = LoadEngine.toLayer(
+  AudioEngine.useSync(() => () => Effect.succeed(TransportMessage.SucceededLoadEngine()))
+)
 
 export class StartPlayback extends Command.Service<StartPlayback>()("transport/StartPlayback", {
   success: TransportMessage
-}) {
-  static readonly layer = this.toLayer(
-    AudioEngine.useSync(
-      (engine) => () =>
-        engine.play.pipe(
-          Effect.match({
-            onSuccess: () => TransportMessage.SucceededStartPlayback(),
-            onFailure: ({ message }) => TransportMessage.FailedStartPlayback({ reason: message })
-          })
-        )
-    )
-  )
-}
+}) {}
 
-export class StopPlayback extends Command.Service<StopPlayback>()("transport/StopPlayback", {}) {
-  static readonly layer = this.toLayer(AudioEngine.useSync((engine) => () => engine.stop))
-}
+export const StartPlaybackLayer = StartPlayback.toLayer(
+  AudioEngine.useSync(
+    (engine) => () =>
+      engine.play.pipe(
+        Effect.match({
+          onSuccess: () => TransportMessage.SucceededStartPlayback(),
+          onFailure: ({ message }) => TransportMessage.FailedStartPlayback({ reason: message })
+        })
+      )
+  )
+)
+
+export class StopPlayback extends Command.Service<StopPlayback>()("transport/StopPlayback", {}) {}
+
+export const StopPlaybackLayer = StopPlayback.toLayer(AudioEngine.useSync((engine) => () => engine.stop))
 
 export const TransportNoDeps = Html.component({
   name: "Transport",
@@ -73,6 +73,6 @@ export const TransportNoDeps = Html.component({
 
 export const Transport = Component.provide(
   TransportNoDeps,
-  Layer.mergeAll(LoadEngine.layer, StartPlayback.layer, StopPlayback.layer).pipe(Layer.provide(AudioEngine.layer)),
+  Layer.mergeAll(LoadEngineLayer, StartPlaybackLayer, StopPlaybackLayer).pipe(Layer.provide(AudioEngineLayer)),
   { onFailure: () => TransportMessage.FailedLoadEngine() }
 )

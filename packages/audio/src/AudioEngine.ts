@@ -42,24 +42,23 @@ export const resume = (context: Pick<AudioContext, "resume">) =>
     })
   )
 
-export class AudioEngine extends Context.Service<AudioEngine, AudioEngineShape>()("@escapement/audio/AudioEngine") {
-  static readonly layer = Layer.effect(
-    AudioEngine,
-    Effect.gen(function* () {
-      const [module, context] = yield* Effect.all([loadEngine(engineUrl), makeContext], { concurrency: "unbounded" })
-      const node = yield* makeNode(context, { module })
-      yield* Stream.fromEventListener(node, "processorerror").pipe(
-        Stream.runForEach(() => Effect.logError("The audio engine has failed")),
-        Effect.forkScoped
-      )
+export class AudioEngine extends Context.Service<AudioEngine, AudioEngineShape>()("@escapement/audio/AudioEngine") {}
 
-      const send = (message: Message) =>
-        Effect.sync(() => node.port.postMessage(Uint8Array.from(encodeMessage(message))))
+export const AudioEngineLayer = Layer.effect(
+  AudioEngine,
+  Effect.gen(function* () {
+    const [module, context] = yield* Effect.all([loadEngine(engineUrl), makeContext], { concurrency: "unbounded" })
+    const node = yield* makeNode(context, { module })
+    yield* Stream.fromEventListener(node, "processorerror").pipe(
+      Stream.runForEach(() => Effect.logError("The audio engine has failed")),
+      Effect.forkScoped
+    )
 
-      return AudioEngine.of({
-        play: resume(context).pipe(Effect.andThen(send({ _tag: "Play" }))),
-        stop: send({ _tag: "Stop" })
-      })
+    const send = (message: Message) => Effect.sync(() => node.port.postMessage(Uint8Array.from(encodeMessage(message))))
+
+    return AudioEngine.of({
+      play: resume(context).pipe(Effect.andThen(send({ _tag: "Play" }))),
+      stop: send({ _tag: "Stop" })
     })
-  ).pipe(Layer.tapCause(Effect.logError))
-}
+  })
+).pipe(Layer.tapCause(Effect.logError))

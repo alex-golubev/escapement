@@ -9,17 +9,18 @@ export interface ProjectStoreShape {
 }
 
 /** Holds the open project. Commands are the only way to change it. */
-export class ProjectStore extends Context.Service<ProjectStore, ProjectStoreShape>()("@escapement/core/ProjectStore") {
-  static readonly layer = (project: Project) =>
-    Layer.effect(
-      ProjectStore,
-      Effect.gen(function* () {
-        const ref = yield* SubscriptionRef.make(project)
-        return ProjectStore.of({
-          execute: (command) =>
-            SubscriptionRef.updateEffect(ref, (project) => Effect.fromResult(applyCommand(project, command))),
-          changes: SubscriptionRef.changes(ref)
-        })
+export class ProjectStore extends Context.Service<ProjectStore, ProjectStoreShape>()("@escapement/core/ProjectStore") {}
+
+/** Each call makes a separate store, so share the result. */
+export const ProjectStoreLayer = (project: Project) =>
+  Layer.effect(
+    ProjectStore,
+    Effect.gen(function* () {
+      const ref = yield* SubscriptionRef.make(project)
+      return ProjectStore.of({
+        execute: (command) =>
+          SubscriptionRef.updateEffect(ref, (project) => Effect.fromResult(applyCommand(project, command))),
+        changes: SubscriptionRef.changes(ref)
       })
-    )
-}
+    })
+  )
