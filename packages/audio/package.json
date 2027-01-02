@@ -1,0 +1,15 @@
+{
+  "name": "@escapement/audio",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@escapement/core": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@types/audioworklet": "0.0.103",
+    "vite": "catalog:"
+  }
+}
