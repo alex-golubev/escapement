@@ -3,18 +3,12 @@
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
-  "devEngines": {
-    "runtime": {
-      "name": "node",
-      "version": "26.15.1",
-      "onFail": "download"
-    }
-  },
-  "packageManager": "pnpm@12.31.0",
   "scripts": {
     "dev": "pnpm --filter @escapement/web dev",
+    "format": "oxfmt && cargo fmt",
     "check": "pnpm run \"/^check:/\"",
     "check:types": "tsc && pnpm -r exec tsc",
+    "check:format": "oxfmt --check",
     "check:lint": "effect-tsgo oxlint",
     "check:test": "vitest run",
     "check:build": "pnpm --filter @escapement/web build",
@@ -27,9 +21,18 @@
     "@effect/tsgo": "0.81.1",
     "@effect/vitest": "catalog:",
     "effect": "catalog:",
+    "oxfmt": "0.85.0",
     "oxlint": "1.100.0",
     "oxlint-tsgolint": "7.1.2000",
     "typescript": "7.1.2",
     "vitest": "5.1.2"
-  }
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "26.15.1",
+      "onFail": "download"
+    }
+  },
+  "packageManager": "pnpm@12.31.0"
 }

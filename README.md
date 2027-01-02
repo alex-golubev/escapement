@@ -14,6 +14,7 @@ Requires [pnpm](https://pnpm.io/installation) and [rustup](https://rustup.rs). T
 pnpm install
 pnpm dev     # start the development server
 pnpm check   # run all checks
+pnpm format  # format the code
 ```
 
 ## License

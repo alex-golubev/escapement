@@ -5,8 +5,9 @@ import { App } from "./App.ts"
 
 describe("App", () => {
   it.effect("shows the product name", () =>
-    Effect.gen(function*() {
+    Effect.gen(function* () {
       const scene = yield* HtmlScene.make(App, {})
       scene.expect(HtmlLocator.role("heading", { name: "Escapement" })).toExist()
-    }))
+    })
+  )
 })
