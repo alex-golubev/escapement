@@ -1,0 +1,8 @@
+packages:
+  - packages/*
+
+catalog:
+  "@effect/vitest": 4.2.3
+  effect: 4.2.3
+
+savePrefix: ""

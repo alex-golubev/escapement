@@ -1,0 +1,7 @@
+[package]
+name = "escapement-engine"
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
