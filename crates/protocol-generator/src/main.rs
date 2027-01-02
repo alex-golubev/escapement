@@ -3,6 +3,7 @@
 mod attributes;
 mod exports;
 mod messages;
+mod types;
 
 use std::{error::Error, fs};
 

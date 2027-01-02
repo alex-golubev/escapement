@@ -49,6 +49,19 @@ layer(FetchHttpClient.layer)("engine", (it) => {
     })
   )
 
+  it.effect("plays at the volume it was given", () =>
+    Effect.gen(function* () {
+      const engine = yield* makeEngine
+      assert.strictEqual(engine.create(48_000), 1)
+      assert.strictEqual(engine.receive(encodeMessage({ _tag: "Play" })), 1)
+      Array.forEach([2, 0.5, 0], (volume) => {
+        assert.strictEqual(engine.receive(encodeMessage({ _tag: "SetVolume", volume })), 1)
+        engine.peak(10)
+        assert.closeTo(engine.peak(10), 0.2 * volume, 0.001)
+      })
+    })
+  )
+
   it.effect("rejects invalid input", () =>
     Effect.gen(function* () {
       const engine = yield* makeEngine
@@ -58,6 +71,8 @@ layer(FetchHttpClient.layer)("engine", (it) => {
       assert.strictEqual(engine.receive([]), 0)
       assert.strictEqual(engine.receive([200]), 0)
       assert.strictEqual(engine.receive([0, 0]), 0, "trailing bytes")
+      assert.strictEqual(engine.receive([2, 0, 0]), 0, "incomplete number")
+      assert.strictEqual(engine.receive(encodeMessage({ _tag: "SetVolume", volume: NaN })), 0)
     })
   )
 

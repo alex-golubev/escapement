@@ -1,6 +1,6 @@
 use syn::{Error, FnArg, Ident, Item, ItemFn, Pat, Result, ReturnType, Type};
 
-use crate::attributes::check_attributes;
+use crate::{attributes::check_attributes, types::is_type};
 
 /// Describes the exported functions in TypeScript, as JavaScript sees them.
 pub fn exports(source: &str) -> Result<String> {
@@ -69,10 +69,6 @@ fn value(ty: &Type) -> Result<&'static str> {
         _ if is_type(ty, "bool") => Ok("0 | 1"),
         _ => Err(Error::new_spanned(ty, "this type is not supported")),
     }
-}
-
-fn is_type(ty: &Type, name: &str) -> bool {
-    matches!(ty, Type::Path(path) if path.path.is_ident(name))
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
-use syn::{Error, Fields, Item, ItemEnum, Result, Variant};
+use syn::{Error, Field, Fields, Item, ItemEnum, Result, Variant};
 
-use crate::attributes::check_attributes;
+use crate::{attributes::check_attributes, types::is_type};
 
 /// Translates the messages to TypeScript. Anything it can't translate
 /// exactly is an error, since a silent mismatch would corrupt messages.
@@ -17,7 +17,8 @@ pub fn messages(source: &str, version: i32) -> Result<String> {
         .collect::<Result<String>>()?;
     Ok(format!(
         "// Generated from crates/engine/src/protocol.rs by `pnpm generate`. Do not edit.\n\
-         import {{ Schema }} from \"effect\"\n\n\
+         import {{ Schema }} from \"effect\"\n\
+         import * as Wire from \"./wire.ts\"\n\n\
          export const protocolVersion = {version}\n{declarations}"
     ))
 }
@@ -38,38 +39,64 @@ fn declaration(item: &ItemEnum) -> Result<String> {
         ));
     }
     let name = &item.ident;
-    let names = item
+    let (schemas, encoders) = item
         .variants
         .iter()
-        .map(variant_name)
-        .collect::<Result<Vec<_>>>()?;
-    let schema = lines(names.iter().map(|name| format!("  {name}: {{}}")));
-    let encoders = lines(
-        names
-            .iter()
-            .enumerate()
-            .map(|(index, name)| format!("  {name}: () => [{index}]")),
-    );
+        .enumerate()
+        .map(|(index, variant)| case(index, variant))
+        .collect::<Result<(Vec<_>, Vec<_>)>>()?;
+    let (schemas, encoders) = (schemas.join(",\n"), encoders.join(",\n"));
     Ok(format!(
-        "\nexport const {name} = Schema.TaggedUnion({{\n{schema}\n}})\n\
+        "\nexport const {name} = Schema.TaggedUnion({{\n{schemas}\n}})\n\
          export type {name} = typeof {name}.Type\n\n\
          export const encode{name}: (value: {name}) => ReadonlyArray<number> = {name}.match({{\n{encoders}\n}})\n"
     ))
 }
 
-fn variant_name(variant: &Variant) -> Result<String> {
+/// Returns the schema and the encoder of a variant.
+fn case(index: usize, variant: &Variant) -> Result<(String, String)> {
     check_attributes(&variant.attrs, &["doc"])?;
-    match (&variant.fields, &variant.discriminant) {
-        (Fields::Unit, None) => Ok(variant.ident.to_string()),
+    let name = &variant.ident;
+    let fields = match (&variant.fields, &variant.discriminant) {
+        (Fields::Unit | Fields::Named(_), None) => variant
+            .fields
+            .iter()
+            .map(field_name)
+            .collect::<Result<Vec<_>>>(),
         _ => Err(Error::new_spanned(
             variant,
-            "fields and discriminants are not supported",
+            "unnamed fields and discriminants are not supported",
         )),
+    }?;
+    if fields.is_empty() {
+        return Ok((
+            format!("  {name}: {{}}"),
+            format!("  {name}: () => [{index}]"),
+        ));
     }
+    let names = fields.join(", ");
+    let schemas = fields
+        .iter()
+        .map(|field| format!("{field}: Wire.F32"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let bytes = fields
+        .iter()
+        .map(|field| format!("...Wire.f32({field})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Ok((
+        format!("  {name}: {{ {schemas} }}"),
+        format!("  {name}: ({{ {names} }}) => [{index}, {bytes}]"),
+    ))
 }
 
-fn lines(lines: impl IntoIterator<Item = String>) -> String {
-    lines.into_iter().collect::<Vec<_>>().join(",\n")
+fn field_name(field: &Field) -> Result<String> {
+    check_attributes(&field.attrs, &["doc"])?;
+    match &field.ident {
+        Some(name) if is_type(&field.ty, "f32") => Ok(name.to_string()),
+        _ => Err(Error::new_spanned(field, "only f32 fields are supported")),
+    }
 }
 
 #[cfg(test)]
@@ -95,21 +122,29 @@ mod tests {
     }
 
     #[test]
+    fn translates_fields_in_order() {
+        let code = messages("enum A { B {}, C { /// Doc.\nd: f32, e: f32 } }", 0).unwrap();
+        assert!(code.contains("  B: {},\n"));
+        assert!(code.contains("  C: { d: Wire.F32, e: Wire.F32 }\n"));
+        assert!(code.contains("  C: ({ d, e }) => [1, ...Wire.f32(d), ...Wire.f32(e)]\n"));
+    }
+
+    #[test]
     fn rejects_what_it_cannot_translate() {
         assert_eq!(error("struct A { b: u32 }"), "only enums are supported");
         assert_eq!(error("type A = u32;"), "only enums are supported");
         assert_eq!(error("enum A<T> { B }"), "generics are not supported");
         assert_eq!(
-            error("enum A { B(u32) }"),
-            "fields and discriminants are not supported"
+            error("enum A { B(f32) }"),
+            "unnamed fields and discriminants are not supported"
         );
         assert_eq!(
-            error("enum A { B { c: u32 } }"),
-            "fields and discriminants are not supported"
+            error("enum A { B { c: f32, d: u32 } }"),
+            "only f32 fields are supported"
         );
         assert_eq!(
             error("enum A { B = 5 }"),
-            "fields and discriminants are not supported"
+            "unnamed fields and discriminants are not supported"
         );
         assert_eq!(
             error("#[serde(untagged)] enum A { B }"),
@@ -117,6 +152,10 @@ mod tests {
         );
         assert_eq!(
             error("enum A { #[serde(skip)] B }"),
+            "this attribute is not supported"
+        );
+        assert_eq!(
+            error("enum A { B { #[serde(skip)] c: f32 } }"),
             "this attribute is not supported"
         );
     }

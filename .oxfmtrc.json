@@ -1,5 +1,6 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "ignorePatterns": ["packages/audio/src/engineExports.ts", "packages/audio/src/protocol.ts"],
   "printWidth": 120,
   "semi": false,
   "trailingComma": "none"

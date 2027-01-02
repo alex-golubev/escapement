@@ -68,8 +68,7 @@ extern "C" fn receive(len: usize) -> bool {
     ENGINE.with_borrow_mut(|engine| {
         message
             .zip(engine.as_mut())
-            .map(|(message, engine)| engine.handle(message))
-            .is_some()
+            .is_some_and(|(message, engine)| engine.handle(message).is_ok())
     })
 }
 
