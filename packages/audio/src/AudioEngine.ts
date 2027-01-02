@@ -4,6 +4,7 @@ import engineUrl from "../../../target/wasm32-unknown-unknown/release/escapement
 import { AudioEngineError } from "./AudioEngineError.ts"
 import { type ProcessorOptions, processorName } from "./engineModule.ts"
 import { loadEngine } from "./loadEngine.ts"
+import { syncProject } from "./projectSync.ts"
 import { encodeMessage, type Message } from "./protocol.ts"
 import processorUrl from "./worklet/processor.ts?worker&url"
 
@@ -55,6 +56,8 @@ export const AudioEngineLayer = Layer.effect(
     )
 
     const send = (message: Message) => Effect.sync(() => node.port.postMessage(Uint8Array.from(encodeMessage(message))))
+
+    yield* syncProject((volume) => send({ _tag: "SetVolume", volume })).pipe(Effect.forkScoped)
 
     return AudioEngine.of({
       play: resume(context).pipe(Effect.andThen(send({ _tag: "Play" }))),

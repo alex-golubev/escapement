@@ -227,6 +227,9 @@ importers:
 
   packages/audio:
     dependencies:
+      '@escapement/core':
+        specifier: workspace:*
+        version: link:../core
       effect:
         specifier: 'catalog:'
         version: 4.2.3
@@ -249,6 +252,9 @@ importers:
       '@escapement/audio':
         specifier: workspace:*
         version: link:../audio
+      '@escapement/core':
+        specifier: workspace:*
+        version: link:../core
       effect:
         specifier: 'catalog:'
         version: 4.2.3

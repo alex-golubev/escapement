@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { Html } from "effect/ui/html"
+import { Mixer } from "./components/Mixer.ts"
 import { Transport } from "./components/Transport.ts"
 
 export const App = Html.component({
@@ -9,5 +10,5 @@ export const App = Html.component({
 }).make({
   init: () => ({}),
   update: ($) => $.model,
-  view: (h) => h.main(h.h1("Escapement"), Transport(h, {}))
+  view: (h) => h.main(h.h1("Escapement"), Transport(h, {}), Mixer(h, {}))
 })

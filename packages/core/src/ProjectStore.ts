@@ -1,10 +1,10 @@
-import { Context, Effect, Layer, type Stream, SubscriptionRef } from "effect"
+import { Context, Effect, Layer, Stream, SubscriptionRef } from "effect"
 import type { Project } from "./Project.ts"
 import { applyCommand, type ProjectCommand, type TrackNotFound } from "./ProjectCommand.ts"
 
 export interface ProjectStoreShape {
   readonly execute: (command: ProjectCommand) => Effect.Effect<void, TrackNotFound>
-  /** Starts with the current project. */
+  /** Starts with the current project. A slow subscriber skips to the latest one. */
   readonly changes: Stream.Stream<Project>
 }
 
@@ -20,7 +20,7 @@ export const ProjectStoreLayer = (project: Project) =>
       return ProjectStore.of({
         execute: (command) =>
           SubscriptionRef.updateEffect(ref, (project) => Effect.fromResult(applyCommand(project, command))),
-        changes: SubscriptionRef.changes(ref)
+        changes: SubscriptionRef.changes(ref).pipe(Stream.buffer({ capacity: 1, strategy: "sliding" }))
       })
     })
   )

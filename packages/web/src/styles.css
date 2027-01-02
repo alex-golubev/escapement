@@ -1,0 +1,26 @@
+.fader {
+  width: 16rem;
+  padding-block: 1rem;
+  touch-action: none;
+}
+
+.fader-track {
+  position: relative;
+  height: 0.25rem;
+  background: GrayText;
+}
+
+.fader-thumb {
+  position: absolute;
+  top: 50%;
+  left: var(--slider-thumb-position);
+  width: 1rem;
+  height: 1.5rem;
+  translate: -50% -50%;
+  background: ButtonText;
+}
+
+.fader-thumb:has(:focus-visible) {
+  outline: 2px solid ButtonText;
+  outline-offset: 2px;
+}

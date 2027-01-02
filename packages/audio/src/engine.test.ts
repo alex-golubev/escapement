@@ -1,3 +1,4 @@
+import { Volume } from "@escapement/core"
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Number } from "effect"
 import { FetchHttpClient } from "effect/http"
@@ -59,6 +60,14 @@ layer(FetchHttpClient.layer)("engine", (it) => {
         engine.peak(10)
         assert.closeTo(engine.peak(10), 0.2 * volume, 0.001)
       })
+    })
+  )
+
+  it.effect.prop("accepts every volume that a project can have", { volume: Volume }, ({ volume }) =>
+    Effect.gen(function* () {
+      const engine = yield* makeEngine
+      assert.strictEqual(engine.create(48_000), 1)
+      assert.strictEqual(engine.receive(encodeMessage({ _tag: "SetVolume", volume })), 1)
     })
   )
 
