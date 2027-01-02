@@ -4,17 +4,19 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
-    "dev": "pnpm --filter @escapement/web dev",
+    "dev": "pnpm build:engine && pnpm --filter @escapement/web dev",
+    "build:engine": "cargo build --locked --release --target wasm32-unknown-unknown -p escapement-engine",
+    "generate": "cargo run --locked -p escapement-protocol-generator",
     "format": "oxfmt && cargo fmt",
-    "check": "pnpm run \"/^check:/\"",
-    "check:types": "tsc && pnpm -r exec tsc",
+    "check": "pnpm build:engine && pnpm run \"/^check:/\"",
+    "check:types": "tsc && pnpm -r exec tsc && tsc -p packages/audio/src/worklet",
     "check:format": "oxfmt --check",
     "check:lint": "effect-tsgo oxlint",
     "check:test": "vitest run",
     "check:build": "pnpm --filter @escapement/web build",
     "check:rust-format": "cargo fmt --check",
     "check:rust-lint": "cargo clippy --all-targets --locked -- -D warnings",
-    "check:rust-wasm": "cargo clippy --target wasm32-unknown-unknown --locked -- -D warnings",
+    "check:rust-wasm": "cargo clippy --target wasm32-unknown-unknown --locked -p escapement-engine -- -D warnings",
     "check:rust-test": "cargo test --locked"
   },
   "devDependencies": {

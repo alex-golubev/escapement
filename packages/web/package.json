@@ -9,9 +9,10 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@escapement/audio": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {
-    "vite": "8.4.6"
+    "vite": "catalog:"
   }
 }

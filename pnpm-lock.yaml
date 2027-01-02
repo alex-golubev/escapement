@@ -189,6 +189,9 @@ catalogs:
     effect:
       specifier: 4.2.3
       version: 4.2.3
+    vite:
+      specifier: 8.4.6
+      version: 8.4.6
 
 importers:
 
@@ -222,6 +225,19 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(vite@8.4.6)
 
+  packages/audio:
+    dependencies:
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.3
+    devDependencies:
+      '@types/audioworklet':
+        specifier: 0.0.103
+        version: 0.0.103
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.6
+
   packages/core:
     dependencies:
       effect:
@@ -230,12 +246,15 @@ importers:
 
   packages/web:
     dependencies:
+      '@escapement/audio':
+        specifier: workspace:*
+        version: link:../audio
       effect:
         specifier: 'catalog:'
         version: 4.2.3
     devDependencies:
       vite:
-        specifier: 8.4.6
+        specifier: 'catalog:'
         version: 8.4.6
 
 packages:
@@ -675,6 +694,9 @@ packages:
 
   '@rolldown/pluginutils@1.1.2':
     resolution: {integrity: sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA==}
+
+  '@types/audioworklet@0.0.103':
+    resolution: {integrity: sha512-Ax7LztF+ilfBRRIrStmIvkUuUqT/iQplsgLqQyKNDNwbTyfDx3mHxGWAbqjcR/FI8z3uSQA3V1tWTrkt8oQ0Jw==}
 
   '@types/chai@5.2.3':
     resolution: {integrity: sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA==}
@@ -1486,6 +1508,8 @@ snapshots:
     optional: true
 
   '@rolldown/pluginutils@1.1.2': {}
+
+  '@types/audioworklet@0.0.103': {}
 
   '@types/chai@5.2.3':
     dependencies:

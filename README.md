@@ -12,9 +12,10 @@ Requires [pnpm](https://pnpm.io/installation) and [rustup](https://rustup.rs). T
 
 ```sh
 pnpm install
-pnpm dev     # start the development server
-pnpm check   # run all checks
-pnpm format  # format the code
+pnpm dev       # build the engine and start the development server
+pnpm check     # run all checks
+pnpm format    # format the code
+pnpm generate  # update the TypeScript side of the engine protocol
 ```
 
 ## License

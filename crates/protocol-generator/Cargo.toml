@@ -1,0 +1,13 @@
+[package]
+name = "escapement-protocol-generator"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+escapement-engine.workspace = true
+# Adds line numbers to errors.
+proc-macro2 = { version = "1.0.113", features = ["span-locations"] }
+syn = { version = "3.0.15", features = ["full"] }
+
+[lints]
+workspace = true

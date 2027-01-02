@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { Html } from "effect/ui/html"
+import { Transport } from "./components/Transport.ts"
 
 export const App = Html.component({
   name: "App",
@@ -8,5 +9,5 @@ export const App = Html.component({
 }).make({
   init: () => ({}),
   update: ($) => $.model,
-  view: (h) => h.main(h.h1("Escapement"))
+  view: (h) => h.main(h.h1("Escapement"), Transport(h, {}))
 })

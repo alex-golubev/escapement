@@ -26,7 +26,7 @@
         // Effect rules are reported by Oxlint.
         "diagnostics": false,
         "allowedExperimentalApis": ["effect/ui"],
-        "allowedUnstableApis": ["@effect/vitest"]
+        "allowedUnstableApis": ["@effect/vitest", "effect/http"]
       }
     ]
   },
